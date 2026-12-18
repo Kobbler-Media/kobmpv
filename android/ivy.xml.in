@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ivy-module version="2.0">
+  <info organisation="@GROUP@" module="@ARTIFACT@" revision="@VERSION@"/>
+  <publications>
+    <artifact name="@ARTIFACT@" type="aar" ext="aar"/>
+  </publications>
+</ivy-module>

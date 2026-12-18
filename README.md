@@ -1,0 +1,111 @@
+# kobmpv
+
+libmpv as kobbler's apps ship it: upstream [mpv](https://mpv.io) and the libraries it links,
+at the releases pinned in `versions.env`, **with no patches**. What this repo owns is the
+build, the packaging and a thin JNI binding.
+
+- **Android** — mpv, FFmpeg, libplacebo, libass (with FreeType, FriBidi, HarfBuzz), libbluray
+  (with libudfread), dav1d and mbedtls, cross-compiled with the NDK as static libraries and linked with our JNI binding
+  (`android/jni/mpv_jni.c`) into one `libkobmpv.so` per ABI (arm64-v8a, armeabi-v7a,
+  x86_64). kobapp depends on it as `dev.kobbler.mpv:libmpv-android:<VERSION>` and plays
+  through it when Settings → Player is set to mpv.
+- **iOS** — the same libraries for arm64 devices and the arm64 simulator, prelinked into one
+  object per platform that exports only mpv's client API, packaged as a static
+  `libmpv.xcframework` with mpv's headers. kobapp's kobplayer binds it by cinterop as
+  `dev.kobbler.mpv:libmpv-ios:<VERSION>`.
+
+## Why one library
+
+Only `JNI_OnLoad` and the `Java_dev_kobbler_mpv_Mpv_*` entry points are exported, and
+libc++ is linked statically. The app process also holds libVLC's own FFmpeg, and other AARs
+ship `libc++_shared.so`: nothing here can clash with either, and the linker drops what mpv
+never reaches.
+
+## iOS
+
+| Choice | Why |
+|---|---|
+| Render API on OpenGL ES (`vo=libmpv`, `plain-gl`) | mpv 0.42 has no iOS window of its own: its Vulkan output on Apple is macOS's Cocoa and Swift code. The app draws mpv's picture into a `CAEAGLLayer` through `mpv_render_context_render` (kobplayer's `MpvGlRenderer`). |
+| VideoToolbox, `ios-gl` interop | Pictures stay on the GPU from decoder to screen; a field-coded title is copied back (`videotoolbox-copy`) for mpv's CPU deinterlacer. |
+| libplacebo with OpenGL only | No Vulkan, so no shader compiler either. |
+| Secure Transport for TLS | FFmpeg's native Apple backend checks servers against the system's trust store: no mbedtls and no CA bundle to ship. |
+| Core Text for libass | Finds the system's fonts, so the player hands libass none. |
+| AudioUnit output | mpv's iOS audio output; it sets up the audio session itself. |
+| One prelinked object | The app also links libvlc's own FFmpeg, libass, FreeType, HarfBuzz and dav1d statically. `ld -r` with `ios/exports.txt` makes everything but `mpv_*` private, so the two copies never meet. The SDK frameworks and libraries it needs ride along as linker options in the object, so nothing that links it has to name them. |
+
+## Linux
+
+`linux/build.sh` builds upstream mpv's libmpv in an `archlinux:base-devel` container, against
+Arch's own FFmpeg, libplacebo, libass and friends, and packs the stripped `libmpv.so.2`, with `libkobmpv-bd.so` (see below), as
+`work/linux/libmpv-linux-x64-<VERSION>.tar.gz` (published to `linux-v<VERSION>`). kobapp's
+desktop build unpacks it beside libvlc and loads it through `java.lang.foreign`; it needs those
+system libraries at run time, as the Arch desktop it ships to has.
+
+| Choice | Why |
+|---|---|
+| Render API on OpenGL (`vo=libmpv`) | The app draws mpv's picture into textures of its own EGL context on the UI's display, as it does VLC's. |
+| `DRM_DISPLAY_V2` with the UI's render node | VA-API pictures import as GL textures only on the GPU the UI renders on. |
+| No cplayer, Lua, JavaScript, X11, Wayland or Vulkan | The app owns the window and the input; nothing scripts the player. |
+
+## Build choices
+
+| Choice | Why |
+|---|---|
+| libbluray, titles only | No BD-J (menus), metadata or fonts. kobapp loads `bd://mpls/<playlist>/<image URL>` and the image stays on the server, read with range requests (below). No dvdnav or cdda. |
+| No fontconfig | Android has no config for it to read. The player gives libass a fonts directory holding one system face (kobapp's `MpvFonts.kt`); titles' attached fonts still load. |
+| No muxers, encoders or devices in FFmpeg | Playback never writes a file. |
+| mbedtls 3.6 LTS | FFmpeg's TLS backend does not build against mbedtls 4. It verifies servers against the system's CAs, which kobapp hands it as one PEM (`MpvCertificates.kt`). |
+| No x86 asm on x86_64 | No nasm on the build host; x86_64 only runs on emulators. |
+| No 32-bit x86 | kobapp's x86 split runs on no device we test. |
+
+## Build
+
+```bash
+android/build.sh                 # every ABI → work/maven
+android/build.sh arm64           # just those
+android/publish.sh               # work/maven → a GitHub release kobapp resolves from
+linux/build.sh                   # → work/linux/libmpv-linux-x64-<VERSION>.tar.gz (needs docker)
+linux/publish.sh                 # → the linux-v<VERSION> release
+```
+
+Needs the NDK named in `versions.env` (`ANDROID_NDK_HOME` overrides where it is), meson,
+ninja, cmake, pkg-config, bsdtar and a JDK 21 for packaging (`KOBMPV_JAVA_HOME`). Each
+dependency is built once per ABI under `work/build/<abi>` (a `.done` stamp); delete it to
+rebuild one. To try a build in kobapp before releasing it: `-Pkobmpv.maven=<kobmpv>/work/maven`.
+
+On a Mac with Xcode, meson, ninja and pkg-config on `PATH` (bash 3.2, as macOS ships it, is enough):
+
+```bash
+ios/build.sh                     # both platforms → work/ios/libmpv-ios-<VERSION>.tar.gz
+ios/build.sh iphoneos            # devices only
+ios/publish.sh                   # → the ios-v<VERSION> GitHub release kobapp resolves from
+```
+
+The deployment target is `IOS_DEPLOYMENT_TARGET` in `versions.env`, kobapp's own. Dependencies are
+built once per SDK under `work/build/<sdk>`, as on Android. To try a build in kobapp first:
+`-Pkobmpv.ios=<kobmpv>/work/ios/libmpv.xcframework`.
+
+## Blu-ray images over HTTP
+
+mpv's `bd://` hands its device to libbluray, which reads only local paths. `common/kobmpv_bd.c`
+fills that gap with libbluray's public file and directory hooks (`bd_register_file`,
+`bd_register_dir`): an `http(s)://` device is presented as an unpacked disc, whose files are read
+from the image's UDF file system by libudfread, over FFmpeg's HTTP client in 1 MiB chunks. mpv
+and libbluray stay unpatched. libbluray's own route for an image behind the hooks is no use: it
+seeks with its arguments swapped, so a hooked image never mounts.
+
+The app calls `kobmpv_bd_install(ca_file)` once per process: `Mpv.installDiscIo` on Android, a
+`java.lang.foreign` call into `lib/libkobmpv-bd.so` on Linux (Arch's libbluray keeps its
+libudfread private, so a static copy is linked in). iOS doesn't open discs yet.
+
+## The binding
+
+`dev.kobbler.mpv.Mpv` mirrors mpv's client API (`mpv/client.h`): options, commands (sync
+and async), typed property get/set, property observation and `waitEvent`, which one thread
+drains. `setSurface` hands mpv's Android outputs the Surface as their window. It is Java so
+the AAR carries no Kotlin runtime.
+
+## License
+
+The binaries are GPL-3.0-or-later (mpv and FFmpeg are built with `--enable-gpl`
+`--enable-version3`); the build scripts and binding are under the same terms.

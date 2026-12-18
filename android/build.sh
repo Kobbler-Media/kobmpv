@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Builds the libmpv-android AAR: mpv and everything it links, at the releases versions.env
+# pins, compiled with the NDK and linked into one libkobmpv.so per ABI together with our JNI
+# binding (android/jni), then laid out as a Maven repository under work/maven.
+#
+#   android/build.sh                 every ABI
+#   android/build.sh arm64           just those (an AAR for testing on those devices)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=../versions.env
+source "$ROOT/versions.env"
+WORK="${KOBMPV_WORK:-$ROOT/work}"
+SRC="$WORK/src"
+ABIS=("$@")
+[ ${#ABIS[@]} -gt 0 ] || ABIS=(arm64 arm x86_64)
+JAVA_HOME="${KOBMPV_JAVA_HOME:-/usr/lib/jvm/java-21-openjdk}"
+NDK="${ANDROID_NDK_HOME:-$HOME/Android/sdk/ndk/$NDK_VERSION}"
+TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+CORES="$(nproc)"
+[ -d "$TOOLCHAIN" ] || { echo "no NDK $NDK_VERSION at $NDK" >&2; exit 1; }
+export PATH="$TOOLCHAIN/bin:$PATH"
+
+declare -A TRIPLETS=([arm64]=aarch64-linux-android [arm]=armv7a-linux-androideabi [x86_64]=x86_64-linux-android)
+declare -A JNI_ABIS=([arm64]=arm64-v8a [arm]=armeabi-v7a [x86_64]=x86_64)
+declare -A CPU_FAMILIES=([arm64]=aarch64 [arm]=arm [x86_64]=x86_64)
+
+# shellcheck source=../sources.sh
+source "$ROOT/sources.sh"
+fetch mbedtls "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$MBEDTLS_VERSION/mbedtls-$MBEDTLS_VERSION.tar.bz2"
+
+for abi in "${ABIS[@]}"; do
+  triplet="${TRIPLETS[$abi]}"
+  PREFIX="$WORK/prefix/$abi"
+  BUILD="$WORK/build/$abi"
+  mkdir -p "$PREFIX" "$BUILD"
+  export CC="$triplet$ANDROID_API-clang" CXX="$triplet$ANDROID_API-clang++" AR=llvm-ar RANLIB=llvm-ranlib
+  export CFLAGS="-O2 -fPIC -ffunction-sections -fdata-sections" CXXFLAGS="-O2 -fPIC -ffunction-sections -fdata-sections"
+  export LDFLAGS="-Wl,-z,max-page-size=16384"
+  export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" PKG_CONFIG_PATH=""
+  # No nasm on the build host; x86_64 only runs on emulators, where plain C is fast enough.
+  x86=0; [ "$abi" = x86_64 ] && x86=1
+
+  cat > "$BUILD/cross.txt" <<CROSS
+[built-in options]
+buildtype = 'release'
+default_library = 'static'
+wrap_mode = 'nodownload'
+prefix = '$PREFIX'
+libdir = 'lib'
+[binaries]
+c = '$CC'
+cpp = '$CXX'
+ar = 'llvm-ar'
+nm = 'llvm-nm'
+strip = 'llvm-strip'
+pkg-config = 'pkg-config'
+[host_machine]
+system = 'android'
+cpu_family = '${CPU_FAMILIES[$abi]}'
+cpu = '${CPU_FAMILIES[$abi]}'
+endian = 'little'
+CROSS
+
+  meson_build() { # name [meson options…]
+    local name=$1; shift
+    [ -f "$BUILD/$name.done" ] && return
+    rm -rf "${BUILD:?}/$name"
+    meson setup "$BUILD/$name" "$SRC/$name" --cross-file "$BUILD/cross.txt" "$@"
+    ninja -C "$BUILD/$name" -j"$CORES" install
+    touch "$BUILD/$name.done"
+  }
+
+  if [ ! -f "$BUILD/mbedtls.done" ]; then
+    cmake -S "$SRC/mbedtls" -B "$BUILD/mbedtls" -G Ninja \
+      -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+      -DANDROID_ABI="${JNI_ABIS[$abi]}" -DANDROID_PLATFORM="$ANDROID_API" \
+      -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+      -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
+    cmake --build "$BUILD/mbedtls" -j"$CORES" --target install
+    touch "$BUILD/mbedtls.done"
+  fi
+
+  meson_build dav1d -Denable_tools=false -Denable_tests=false -Denable_asm=$([ $x86 = 1 ] && echo false || echo true)
+
+  if [ ! -f "$BUILD/ffmpeg.done" ]; then
+    rm -rf "$BUILD/ffmpeg" && mkdir -p "$BUILD/ffmpeg"
+    cpu=generic; [ "$abi" = arm64 ] && cpu=armv8-a; [ "$abi" = arm ] && cpu=armv7-a
+    extra=(); [ $x86 = 1 ] && extra+=(--disable-x86asm)
+    [ "$abi" = arm ] && extra+=(--extra-cflags=-mfpu=neon)
+    (cd "$BUILD/ffmpeg" && "$SRC/ffmpeg/configure" \
+      --prefix="$PREFIX" --target-os=android --enable-cross-compile --arch="${CPU_FAMILIES[$abi]}" --cpu="$cpu" \
+      --cc="$CC" --cxx="$CXX" --ar=llvm-ar --ranlib=llvm-ranlib --nm=llvm-nm --strip=llvm-strip \
+      --pkg-config=pkg-config --pkg-config-flags=--static \
+      --extra-cflags="-I$PREFIX/include -ffunction-sections -fdata-sections" --extra-ldflags="-L$PREFIX/lib" \
+      --enable-static --disable-shared --enable-pic --enable-gpl --enable-version3 \
+      --disable-programs --disable-doc --disable-debug --disable-avdevice --disable-devices \
+      --disable-muxers --disable-encoders --disable-vulkan \
+      --enable-jni --enable-mediacodec --enable-mbedtls --enable-libdav1d \
+      "${extra[@]}" && make -j"$CORES" && make install)
+    touch "$BUILD/ffmpeg.done"
+  fi
+
+  meson_build freetype -Dharfbuzz=disabled -Dpng=disabled -Dbzip2=disabled -Dbrotli=disabled -Dzlib=internal
+  meson_build fribidi -Ddocs=false -Dbin=false -Dtests=false
+  meson_build harfbuzz -Dtests=disabled -Ddocs=disabled -Dutilities=disabled -Dglib=disabled -Dgobject=disabled \
+    -Dcairo=disabled -Dicu=disabled -Dfreetype=enabled
+  # No fontconfig: Android has no config for it to read. The player hands libass a fonts directory.
+  meson_build libass -Dfontconfig=disabled -Drequire-system-font-provider=false -Dlibunibreak=disabled -Dasm=$([ $x86 = 1 ] && echo disabled || echo auto)
+  # No BD-J (menus), metadata or fonts: titles only, opened by playlist.
+  meson_build libbluray -Dembed_udfread=false -Denable_tools=false -Dbdj_jar=disabled -Dfontconfig=disabled -Dfreetype=disabled -Dlibxml2=disabled
+  meson_build libplacebo -Dvulkan=disabled -Dopengl=enabled -Dd3d11=disabled -Ddemos=false -Dtests=false \
+    -Dlcms=disabled -Dshaderc=disabled -Dglslang=disabled -Dlibdovi=disabled -Dxxhash=disabled
+  # No iconv before API 28.
+  meson_build mpv -Dlibbluray=enabled -Dlibmpv=true -Dcplayer=false -Dlua=disabled -Djavascript=disabled -Diconv=disabled \
+    -Dmanpage-build=disabled -Dhtml-build=disabled -Dpdf-build=disabled
+
+  OUT="$WORK/jniLibs/${JNI_ABIS[$abi]}"
+  mkdir -p "$OUT"
+  # Everything static, only the JNI entry points exported: the process also holds libvlc's own
+  # FFmpeg, and libc++_shared.so would clash with the copy other AARs ship.
+  # shellcheck disable=SC2046
+  "$CXX" -shared -o "$OUT/libkobmpv.so" -I"$PREFIX/include" -O2 -fPIC -I"$ROOT/common" -x c "$ROOT/android/jni/mpv_jni.c" "$ROOT/common/kobmpv_bd.c" \
+    $(pkg-config --static --libs mpv libudfread) -llog -landroid \
+    -static-libstdc++ -Wl,--gc-sections -Wl,--icf=all -Wl,--exclude-libs,ALL \
+    -Wl,--version-script="$ROOT/android/jni/exports.map" -Wl,-z,max-page-size=16384 -Wl,--no-undefined -s
+done
+
+# Packaged on the host: AGP's jlink step fails under JDK 22+.
+JAVA_HOME="$JAVA_HOME" "$ROOT/gradlew" -q -p "$ROOT/android/lib" assembleRelease -Pkobmpv.jniLibs="$WORK/jniLibs"
+
+OUT="$WORK/maven/${GROUP//.//}/$ARTIFACT/$VERSION"
+mkdir -p "$OUT"
+cp "$ROOT/android/lib/build/outputs/aar/lib-release.aar" "$OUT/$ARTIFACT-$VERSION.aar"
+for t in pom.xml:"$ARTIFACT-$VERSION.pom" ivy.xml:"ivy-$VERSION.xml"; do
+  sed -e "s/@GROUP@/$GROUP/" -e "s/@ARTIFACT@/$ARTIFACT/" -e "s/@VERSION@/$VERSION/" \
+    "$ROOT/android/${t%%:*}.in" > "$OUT/${t#*:}"
+done
+(cd "$OUT" && for f in *.aar *.pom; do sha1sum "$f" | cut -d' ' -f1 > "$f.sha1"; done)
+
+echo "built $GROUP:$ARTIFACT:$VERSION ($(du -h "$OUT/$ARTIFACT-$VERSION.aar" | cut -f1)) for ${ABIS[*]}"

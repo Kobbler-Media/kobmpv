@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>@GROUP@</groupId>
+  <artifactId>@ARTIFACT@</artifactId>
+  <version>@VERSION@</version>
+  <packaging>aar</packaging>
+  <name>libmpv for kobbler</name>
+  <description>Upstream libmpv and FFmpeg for Android, unpatched, in one library behind a thin JNI binding</description>
+  <url>https://github.com/Kobbler-Media/kobmpv</url>
+  <licenses>
+    <license>
+      <name>GNU General Public License, version 3 or later</name>
+      <url>https://www.gnu.org/licenses/gpl-3.0.html</url>
+    </license>
+  </licenses>
+</project>
