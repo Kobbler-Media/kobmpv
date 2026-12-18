@@ -45,6 +45,7 @@ system libraries at run time, as the Arch desktop it ships to has.
 |---|---|
 | Render API on OpenGL (`vo=libmpv`) | The app draws mpv's picture into textures of its own EGL context on the UI's display, as it does VLC's. |
 | `DRM_DISPLAY_V2` with the UI's render node | VA-API pictures import as GL textures only on the GPU the UI renders on. |
+| EGL, DRM, VA-API and CUDA interop required (`libdisplay-info`, `ffnvcodec-headers`) | Without them meson drops mpv's GPU interops quietly, and `hwdec=auto-safe` falls back to copying NVDEC pictures through system memory. |
 | No cplayer, Lua, JavaScript, X11, Wayland or Vulkan | The app owns the window and the input; nothing scripts the player. |
 
 ## Build choices
@@ -90,7 +91,10 @@ built once per SDK under `work/build/<sdk>`, as on Android. To try a build in ko
 mpv's `bd://` hands its device to libbluray, which reads only local paths. `common/kobmpv_bd.c`
 fills that gap with libbluray's public file and directory hooks (`bd_register_file`,
 `bd_register_dir`): an `http(s)://` device is presented as an unpacked disc, whose files are read
-from the image's UDF file system by libudfread, over FFmpeg's HTTP client in 1 MiB chunks. mpv
+from the image's UDF file system by libudfread, over FFmpeg's HTTP client in 1 MiB chunks, each
+its own bounded request so one kept-alive connection serves every seek (a fresh TLS handshake
+costs a slow TV most of a second). A `#playlist=N` suffix on the device lists only that playlist
+in `BDMV/PLAYLIST`: libbluray otherwise parses every playlist on the disc before opening one. mpv
 and libbluray stay unpatched. libbluray's own route for an image behind the hooks is no use: it
 seeks with its arguments swapped, so a hooked image never mounts.
 

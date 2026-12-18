@@ -21,10 +21,11 @@ rm -rf "$OUT/pkg"
 mkdir -p "$OUT/pkg/lib"
 docker run --rm -v "$SRC/mpv:/src:ro" -v "$SRC/libbluray/contrib/libudfread:/udfread:ro" -v "$ROOT/common:/common:ro" -v "$OUT:/out" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$IMAGE" bash -euc '
     pacman -Syu --noconfirm --needed -q meson ninja pkgconf python \
-      ffmpeg libbluray libplacebo libass libva libdrm mesa libglvnd libpulse alsa-lib pipewire zlib >/dev/null
+      ffmpeg libbluray libplacebo libass libva libdrm libdisplay-info ffnvcodec-headers mesa libglvnd libpulse alsa-lib pipewire zlib >/dev/null
     # Only the render API is used: no window system outputs, no scripting.
     meson setup /tmp/build /src --buildtype=release --prefix=/usr \
-      -Dlibmpv=true -Dlibbluray=enabled -Dcplayer=false -Dlua=disabled -Djavascript=disabled \
+      -Dlibmpv=true -Dlibbluray=enabled -Dcplayer=false \
+      -Degl=enabled -Ddrm=enabled -Dvaapi=enabled -Dvaapi-drm=enabled -Dcuda-hwaccel=enabled -Dcuda-interop=enabled -Dlua=disabled -Djavascript=disabled \
       -Dx11=disabled -Dwayland=disabled -Dvulkan=disabled -Dmanpage-build=disabled \
       -Dhtml-build=disabled -Dpdf-build=disabled >/dev/null
     ninja -C /tmp/build >/dev/null

@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <udfread/blockinput.h>
 #include <udfread/udfread.h>
 
@@ -39,6 +40,8 @@ typedef struct image {
     pthread_mutex_t io_lock;
     udfread *udf;
     int users;
+    // From a "#playlist=N" suffix on the device: the only playlist BDMV/PLAYLIST lists.
+    char playlist[16];
 } image;
 
 static BD_FILE_OPEN previous_file_open;
@@ -109,17 +112,26 @@ static void image_free(image *img) {
     free(img);
 }
 
-static image *image_open(const char *url) {
+static image *image_open(const char *device) {
+    char url[4096];
+    snprintf(url, sizeof(url), "%s", device);
+    char *suffix = strstr(url, "#playlist=");
+    int playlist = suffix ? atoi(suffix + 10) : -1;
+    if (suffix) *suffix = 0;
     AVDictionary *opts = NULL;
     if (ca_file) av_dict_set(&opts, "ca_file", ca_file, 0);
+    // Bounded requests finish, so a seek reuses the connection rather than paying a new TLS
+    // handshake, which costs a slow TV's CPU most of a second.
     av_dict_set(&opts, "multiple_requests", "1", 0);
+    av_dict_set_int(&opts, "request_size", CHUNK_SIZE, 0);
     av_dict_set(&opts, "reconnect", "1", 0);
     av_dict_set(&opts, "rw_timeout", "15000000", 0);
     av_dict_set(&opts, "user_agent", "kobmpv", 0);
     image *img = calloc(1, sizeof(*img));
     if (!img) return NULL;
     pthread_mutex_init(&img->io_lock, NULL);
-    img->url = strdup(url);
+    img->url = strdup(device);
+    if (playlist >= 0) snprintf(img->playlist, sizeof(img->playlist), "%05d.mpls", playlist);
     int err = avio_open2(&img->io, url, AVIO_FLAG_READ, NULL, &opts);
     av_dict_free(&opts);
     if (err >= 0) img->size = avio_size(img->io);
@@ -226,6 +238,7 @@ static BD_FILE_H *hooked_file_open(const char *path, const char *mode) {
 typedef struct {
     image *img;
     UDFDIR *dir;
+    int playlists;
 } open_dir;
 
 static int dir_read(BD_DIR_H *d, BD_DIRENT *entry) {
@@ -233,6 +246,7 @@ static int dir_read(BD_DIR_H *d, BD_DIRENT *entry) {
     open_dir *od = d->internal;
     while (udfread_readdir(od->dir, &e)) {
         if (!strcmp(e.d_name, ".") || !strcmp(e.d_name, "..")) continue;
+        if (od->playlists && od->img->playlist[0] && strcasecmp(e.d_name, od->img->playlist)) continue;
         snprintf(entry->d_name, sizeof(entry->d_name), "%s", e.d_name);
         return 0;
     }
@@ -264,6 +278,9 @@ static BD_DIR_H *hooked_dir_open(const char *path) {
     }
     od->img = img;
     od->dir = dir;
+    // libbluray parses every playlist it is shown to list the disc's titles, one HTTP round
+    // trip after another, before it opens the one asked for.
+    od->playlists = !strcasecmp(inner, "/BDMV/PLAYLIST") || !strcasecmp(inner, "BDMV/PLAYLIST");
     d->internal = od;
     d->read = dir_read;
     d->close = dir_close;
