@@ -131,10 +131,11 @@ CROSS
   meson_build libplacebo -Dvulkan=disabled -Dopengl=enabled -Dd3d11=disabled -Ddemos=false -Dtests=false \
     -Dlcms=disabled -Dshaderc=disabled -Dglslang=disabled -Dlibdovi=disabled -Dxxhash=disabled
   # Video goes through the render API on OpenGL ES (plain-gl), VideoToolbox pictures through ios-gl:
-  # mpv 0.42 has no other iOS output. The rest is macOS's Cocoa and Swift code.
+  # mpv 0.42 has no other iOS output. The rest is macOS's: its Cocoa and Swift code, and
+  # videotoolbox-gl, which takes ios-gl's place in the structure they share.
   meson_build mpv -Dlibmpv=true -Dcplayer=false -Dlua=disabled -Djavascript=disabled \
     -Dmanpage-build=disabled -Dhtml-build=disabled -Dpdf-build=disabled \
-    -Dgl=enabled -Dplain-gl=enabled -Dios-gl=enabled -Dvideotoolbox-gl=enabled -Dvulkan=disabled \
+    -Dgl=enabled -Dplain-gl=enabled -Dios-gl=enabled -Dvideotoolbox-gl=disabled -Dvulkan=disabled \
     -Daudiounit=enabled -Dcoreaudio=disabled -Davfoundation=disabled \
     -Dcocoa=disabled -Dgl-cocoa=disabled -Dswift-build=disabled -Dvideotoolbox-pl=disabled \
     -Dmacos-cocoa-cb=disabled -Dmacos-media-player=disabled -Dmacos-touchbar=disabled
