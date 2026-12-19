@@ -3,14 +3,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <android/native_window_jni.h>
 #include <libavcodec/jni.h>
 #include <mpv/client.h>
 
 #include "kobmpv_bd.h"
+#include "subtitle_window.h"
 
 typedef struct {
     mpv_handle *mpv;
     jobject surface;
+    struct subtitle_window *subtitles;
 } Player;
 
 static jclass event_class, string_class, long_class, double_class, boolean_class;
@@ -69,6 +72,7 @@ JNIEXPORT jlong JNICALL Java_dev_kobbler_mpv_Mpv_nativeCreate(JNIEnv *env, jclas
     if (!mpv) return 0;
     Player *p = calloc(1, sizeof(Player));
     p->mpv = mpv;
+    p->subtitles = subtitle_window_New();
     return (jlong) (intptr_t) p;
 }
 
@@ -80,6 +84,7 @@ JNIEXPORT void JNICALL Java_dev_kobbler_mpv_Mpv_nativeDestroy(JNIEnv *env, jclas
     Player *p = player(h);
     mpv_terminate_destroy(p->mpv);
     if (p->surface) (*env)->DeleteGlobalRef(env, p->surface);
+    subtitle_window_Free(p->subtitles);
     free(p);
 }
 
@@ -190,10 +195,21 @@ JNIEXPORT jint JNICALL Java_dev_kobbler_mpv_Mpv_nativeSetSurface(JNIEnv *env, jc
     Player *p = player(h);
     jobject next = surface ? (*env)->NewGlobalRef(env, surface) : NULL;
     int64_t wid = (int64_t) (intptr_t) next;
+    subtitle_window_SetVideo(p->subtitles, wid);
     int result = mpv_set_option(p->mpv, "wid", MPV_FORMAT_INT64, &wid);
     if (p->surface) (*env)->DeleteGlobalRef(env, p->surface);
     p->surface = next;
     return result;
+}
+
+JNIEXPORT void JNICALL Java_dev_kobbler_mpv_Mpv_nativeSetSubtitleSurface(JNIEnv *env, jclass cls, jlong h, jobject surface, jint width, jint height) {
+    Player *p = player(h);
+    ANativeWindow *window = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
+    subtitle_window_Set(p->subtitles, window, width, height);
+    if (!window) return;
+    ANativeWindow_release(window);
+    // Paused, mpv draws nothing until something it would draw changes: an empty overlay counts.
+    mpv_command_async(p->mpv, 0, (const char *[]) {"osd-overlay", "1", "ass-events", "", NULL});
 }
 
 static jobject property_value(JNIEnv *env, mpv_event_property *prop) {

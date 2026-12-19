@@ -64,6 +64,15 @@ public final class Mpv implements AutoCloseable {
     /** The window mpv's Android video outputs draw into, or null for none. */
     public int setSurface(Surface surface) { return nativeSetSurface(live(), surface); }
 
+    /**
+     * A transparent window over the video's, {@code width} by {@code height}, for the subtitles
+     * vo=mediacodec_embed cannot put in its pictures; or null for none, and the old one is let go
+     * of by the time this returns.
+     */
+    public void setSubtitleSurface(Surface surface, int width, int height) {
+        nativeSetSubtitleSurface(live(), surface, width, height);
+    }
+
     /** The next event, or null once {@code timeoutSeconds} pass without one (or on {@link #wakeup}). */
     public MpvEvent waitEvent(double timeoutSeconds) { return nativeWaitEvent(live(), timeoutSeconds); }
 
@@ -99,5 +108,6 @@ public final class Mpv implements AutoCloseable {
     private static native int nativeObserve(long handle, String name, int format, long id);
     private static native int nativeRequestLog(long handle, String level);
     private static native int nativeSetSurface(long handle, Surface surface);
+    private static native void nativeSetSubtitleSurface(long handle, Surface surface, int width, int height);
     private static native MpvEvent nativeWaitEvent(long handle, double timeoutSeconds);
 }

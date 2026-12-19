@@ -105,8 +105,8 @@ CROSS
   meson_build fribidi -Ddocs=false -Dbin=false -Dtests=false
   meson_build harfbuzz -Dtests=disabled -Ddocs=disabled -Dutilities=disabled -Dglib=disabled -Dgobject=disabled \
     -Dcairo=disabled -Dicu=disabled -Dfreetype=enabled
-  # No fontconfig: Android has no config for it to read. The player hands libass a fonts directory.
-  meson_build libass -Dfontconfig=disabled -Drequire-system-font-provider=false -Dlibunibreak=disabled -Dasm=$([ $x86 = 1 ] && echo disabled || echo auto)
+  # Android has no config for fontconfig to read: our own provider (android/fonts) answers in its place.
+  meson_build libass -Dc_args=-DCONFIG_FONTCONFIG=1 -Dfontconfig=disabled -Drequire-system-font-provider=false -Dlibunibreak=disabled -Dasm=$([ $x86 = 1 ] && echo disabled || echo auto)
   # No BD-J (menus), metadata or fonts: titles only, opened by playlist.
   meson_build libbluray -Dembed_udfread=false -Denable_tools=false -Dbdj_jar=disabled -Dfontconfig=disabled -Dfreetype=disabled -Dlibxml2=disabled
   meson_build libplacebo -Dvulkan=disabled -Dopengl=enabled -Dd3d11=disabled -Ddemos=false -Dtests=false \
@@ -117,21 +117,26 @@ CROSS
 
   OUT="$WORK/jniLibs/${JNI_ABIS[$abi]}"
   mkdir -p "$OUT"
-  # Our own vo_mediacodec_embed (android/vo), which paces pictures to the panel. Linked ahead of
+  # Our own vo_mediacodec_embed (android/vo), which paces pictures to the panel and draws subtitles. Linked ahead of
   # libmpv.a, it is the one the linker takes. It builds against mpv's private headers.
   "$CC" -c -o "$BUILD/vo_mediacodec_embed.o" $CFLAGS -std=gnu11 -Wall -Wno-unused-parameter -Werror=incompatible-pointer-types \
-    -I"$ROOT/android/pacing" -I"$BUILD/mpv" -I"$SRC/mpv" -I"$SRC/mpv/include" -I"$PREFIX/include" "$ROOT/android/vo/vo_mediacodec_embed.c"
+    -I"$ROOT/android/pacing" -I"$ROOT/android/subtitles" -I"$BUILD/mpv" -I"$SRC/mpv" -I"$SRC/mpv/include" -I"$PREFIX/include" "$ROOT/android/vo/vo_mediacodec_embed.c"
   # Newer Choreographer calls are looked up with dlsym; only their types are needed here.
   for c in pacing vsync vsync_fit; do
     "$CC" -c -o "$BUILD/$c.o" $CFLAGS -Wall -D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__ "$ROOT/android/pacing/$c.c"
   done
 
+  "$CC" -c -o "$BUILD/subtitle_window.o" $CFLAGS -Wall "$ROOT/android/subtitles/subtitle_window.c"
+
+  "$CC" -c -o "$BUILD/ass_system_fonts.o" $CFLAGS -Wall -I"$SRC/libass/libass" -I"$BUILD/libass" -I"$PREFIX/include/freetype2" \
+    "$ROOT/android/fonts/ass_system_fonts.c"
+
   # Everything static, only the JNI entry points exported: the process also holds libvlc's own
   # FFmpeg, and libc++_shared.so would clash with the copy other AARs ship.
   # shellcheck disable=SC2046
-  "$CXX" -shared -o "$OUT/libkobmpv.so" -I"$PREFIX/include" -O2 -fPIC -I"$ROOT/common" \
+  "$CXX" -shared -o "$OUT/libkobmpv.so" -I"$PREFIX/include" -O2 -fPIC -I"$ROOT/common" -I"$ROOT/android/subtitles" \
     -x c "$ROOT/android/jni/mpv_jni.c" "$ROOT/common/kobmpv_bd.c" -x none \
-    "$BUILD/vo_mediacodec_embed.o" "$BUILD/pacing.o" "$BUILD/vsync.o" "$BUILD/vsync_fit.o" \
+    "$BUILD/vo_mediacodec_embed.o" "$BUILD/pacing.o" "$BUILD/vsync.o" "$BUILD/vsync_fit.o" "$BUILD/subtitle_window.o" "$BUILD/ass_system_fonts.o" \
     $(pkg-config --static --libs mpv libudfread) -llog -landroid \
     -static-libstdc++ -Wl,--gc-sections -Wl,--icf=all -Wl,--exclude-libs,ALL \
     -Wl,--version-script="$ROOT/android/jni/exports.map" -Wl,-z,max-page-size=16384 -Wl,--no-undefined -s

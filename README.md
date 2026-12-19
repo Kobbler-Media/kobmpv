@@ -53,7 +53,7 @@ system libraries at run time, as the Arch desktop it ships to has.
 | Choice | Why |
 |---|---|
 | libbluray, titles only | No BD-J (menus), metadata or fonts. kobapp loads `bd://mpls/<playlist>/<image URL>` and the image stays on the server, read with range requests (below). No dvdnav or cdda. |
-| No fontconfig | Android has no config for it to read. The player gives libass a fonts directory holding one system face (kobapp's `MpvFonts.kt`); titles' attached fonts still load. |
+| Our own libass font provider, no fontconfig | libass has none for Android. `android/fonts/ass_system_fonts.c` reads `/system/fonts` and falls back glyph by glyph, so every script the system can draw shows. It stands in for libass's fontconfig provider, so libass stays unpatched: compare it with `ass_fontconfig.c` whenever `LIBASS_VERSION` moves. |
 | No muxers, encoders or devices in FFmpeg | Playback never writes a file. |
 | mbedtls 3.6 LTS | FFmpeg's TLS backend does not build against mbedtls 4. It verifies servers against the system's CAs, which kobapp hands it as one PEM (`MpvCertificates.kt`). |
 | No x86 asm on x86_64 | No nasm on the build host; x86_64 only runs on emulators. |
@@ -117,11 +117,20 @@ picked by `android/pacing` (kobvlc's code). It builds against mpv's private head
 mpv's own file whenever `MPV_VERSION` moves. `android/test.sh` runs the pacing against simulated
 panels and clocks.
 
+## Subtitles on Android
+
+mpv's `mediacodec_embed` draws no subtitles: the picture never passes through the GPU. Ours draws them, text and
+image alike, into a second transparent window the app lays over the video (`Mpv.setSubtitleSurface`,
+`android/subtitles`), as libVLC does, so a title with subtitles still goes straight to the screen. They have a thread of
+their own: scaling one PGS line takes a Chromecast HD up to 90 ms, longer than pictures are queued ahead.
+`android/test.sh` covers the window against a stand-in for `ANativeWindow`.
+
 ## The binding
 
 `dev.kobbler.mpv.Mpv` mirrors mpv's client API (`mpv/client.h`): options, commands (sync
 and async), typed property get/set, property observation and `waitEvent`, which one thread
-drains. `setSurface` hands mpv's Android outputs the Surface as their window. It is Java so
+drains. `setSurface` hands mpv's Android outputs the Surface as their window, `setSubtitleSurface`
+the one above it. It is Java so
 the AAR carries no Kotlin runtime.
 
 ## License
