@@ -117,10 +117,21 @@ CROSS
 
   OUT="$WORK/jniLibs/${JNI_ABIS[$abi]}"
   mkdir -p "$OUT"
+  # Our own vo_mediacodec_embed (android/vo), which paces pictures to the panel. Linked ahead of
+  # libmpv.a, it is the one the linker takes. It builds against mpv's private headers.
+  "$CC" -c -o "$BUILD/vo_mediacodec_embed.o" $CFLAGS -std=gnu11 -Wall -Wno-unused-parameter -Werror=incompatible-pointer-types \
+    -I"$ROOT/android/pacing" -I"$BUILD/mpv" -I"$SRC/mpv" -I"$SRC/mpv/include" -I"$PREFIX/include" "$ROOT/android/vo/vo_mediacodec_embed.c"
+  # Newer Choreographer calls are looked up with dlsym; only their types are needed here.
+  for c in pacing vsync vsync_fit; do
+    "$CC" -c -o "$BUILD/$c.o" $CFLAGS -Wall -D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__ "$ROOT/android/pacing/$c.c"
+  done
+
   # Everything static, only the JNI entry points exported: the process also holds libvlc's own
   # FFmpeg, and libc++_shared.so would clash with the copy other AARs ship.
   # shellcheck disable=SC2046
-  "$CXX" -shared -o "$OUT/libkobmpv.so" -I"$PREFIX/include" -O2 -fPIC -I"$ROOT/common" -x c "$ROOT/android/jni/mpv_jni.c" "$ROOT/common/kobmpv_bd.c" \
+  "$CXX" -shared -o "$OUT/libkobmpv.so" -I"$PREFIX/include" -O2 -fPIC -I"$ROOT/common" \
+    -x c "$ROOT/android/jni/mpv_jni.c" "$ROOT/common/kobmpv_bd.c" -x none \
+    "$BUILD/vo_mediacodec_embed.o" "$BUILD/pacing.o" "$BUILD/vsync.o" "$BUILD/vsync_fit.o" \
     $(pkg-config --static --libs mpv libudfread) -llog -landroid \
     -static-libstdc++ -Wl,--gc-sections -Wl,--icf=all -Wl,--exclude-libs,ALL \
     -Wl,--version-script="$ROOT/android/jni/exports.map" -Wl,-z,max-page-size=16384 -Wl,--no-undefined -s

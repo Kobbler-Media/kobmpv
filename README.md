@@ -82,6 +82,10 @@ ios/build.sh iphoneos            # devices only
 ios/publish.sh                   # → the ios-v<VERSION> GitHub release kobapp resolves from
 ```
 
+No Mac of ours is needed: `.github/workflows/ios.yml` runs the same script on GitHub's macOS runners
+for each push to `main` that touches `versions.env`, `sources.sh` or `ios/`, and publishes it when
+`ios-v<VERSION>` has no archive yet.
+
 The deployment target is `IOS_DEPLOYMENT_TARGET` in `versions.env`, kobapp's own. Dependencies are
 built once per SDK under `work/build/<sdk>`, as on Android. To try a build in kobapp first:
 `-Pkobmpv.ios=<kobmpv>/work/ios/libmpv.xcframework`.
@@ -101,6 +105,17 @@ seeks with its arguments swapped, so a hooked image never mounts.
 The app calls `kobmpv_bd_install(ca_file)` once per process: `Mpv.installDiscIo` on Android, a
 `java.lang.foreign` call into `lib/libkobmpv-bd.so` on Linux (Arch's libbluray keeps its
 libudfread private, so a static copy is linked in). iOS doesn't open discs yet.
+
+## Frame pacing on Android
+
+mpv's own `vo=mediacodec_embed` shows each picture the moment its thread wakes, so 24p lands unevenly
+on the panel's refreshes: on a Pixel at 60 Hz about 100 breaks in the 2-3 cadence in 37 s, where VLC
+with kobvlc's pacing has 25. `android/vo/vo_mediacodec_embed.c` takes its place, linked ahead of
+`libmpv.a`, so mpv's source stays unpatched. It asks mpv for pictures ahead of time
+(`vo_set_queue_params`) and hands each to MediaCodec some 80 ms early with the refresh it is due on,
+picked by `android/pacing` (kobvlc's code). It builds against mpv's private headers: compare it with
+mpv's own file whenever `MPV_VERSION` moves. `android/test.sh` runs the pacing against simulated
+panels and clocks.
 
 ## The binding
 

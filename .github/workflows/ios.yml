@@ -1,0 +1,53 @@
+name: ios
+
+# Builds libmpv-ios on a GitHub Mac and publishes it as ios-v<VERSION> when that release has
+# no archive yet, so kobapp's iOS build needs no Mac of ours.
+on:
+  push:
+    branches: [main]
+    paths: [versions.env, sources.sh, ios/**, .github/workflows/ios.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: ios
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: meson, ninja, pkg-config
+        run: brew install meson ninja pkgconf
+
+      - name: Version
+        id: version
+        run: |
+          source versions.env
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "ios-v$VERSION" --json assets -q '.assets[].name' 2>/dev/null | grep -qx "$IOS_ARTIFACT-$VERSION.tar.gz"; then
+            echo "released=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        run: ios/build.sh
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: libmpv-ios-${{ steps.version.outputs.version }}
+          path: |
+            work/ios/libmpv-ios-*.tar.gz
+            work/build/*/*/meson-logs/meson-log.txt
+            work/build/*/ffmpeg/ffbuild/config.log
+
+      - name: Publish
+        if: steps.version.outputs.released != 'true'
+        run: ios/publish.sh
