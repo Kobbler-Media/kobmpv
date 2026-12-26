@@ -36,13 +36,18 @@ for abi in "${ABIS[@]}"; do
   BUILD="$WORK/build/$abi"
   mkdir -p "$PREFIX" "$BUILD"
   export CC="$triplet$ANDROID_API-clang" CXX="$triplet$ANDROID_API-clang++" AR=llvm-ar RANLIB=llvm-ranlib
-  export CFLAGS="-O2 -fPIC -ffunction-sections -fdata-sections" CXXFLAGS="-O2 -fPIC -ffunction-sections -fdata-sections"
+  # Asserts name their source file: none of the build machine's own paths in a published library.
+  export CFLAGS="-O2 -fPIC -ffunction-sections -fdata-sections -ffile-prefix-map=$HOME=home -ffile-prefix-map=$ROOT=kobmpv -ffile-prefix-map=$WORK=work"
+  export CXXFLAGS="$CFLAGS"
   export LDFLAGS="-Wl,-z,max-page-size=16384"
   export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" PKG_CONFIG_PATH=""
   # No nasm on the build host; x86_64 only runs on emulators, where plain C is fast enough.
   x86=0; [ "$abi" = x86_64 ] && x86=1
 
-  cat > "$BUILD/cross.txt" <<CROSS
+  # Found by name (XDG_DATA_HOME), as mpv records the options it was configured with.
+  export XDG_DATA_HOME="$BUILD/data"
+  mkdir -p "$XDG_DATA_HOME/meson/cross"
+  cat > "$XDG_DATA_HOME/meson/cross/$abi" <<CROSS
 [built-in options]
 buildtype = 'release'
 default_library = 'static'
@@ -67,7 +72,7 @@ CROSS
     local name=$1; shift
     [ -f "$BUILD/$name.done" ] && return
     rm -rf "${BUILD:?}/$name"
-    meson setup "$BUILD/$name" "$SRC/$name" --cross-file "$BUILD/cross.txt" "$@"
+    meson setup "$BUILD/$name" "$SRC/$name" --cross-file "$abi" "$@"
     ninja -C "$BUILD/$name" -j"$CORES" install
     touch "$BUILD/$name.done"
   }
@@ -77,7 +82,7 @@ CROSS
       -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
       -DANDROID_ABI="${JNI_ABIS[$abi]}" -DANDROID_PLATFORM="$ANDROID_API" \
       -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-      -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
+      -DCMAKE_C_FLAGS="$CFLAGS" -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
     cmake --build "$BUILD/mbedtls" -j"$CORES" --target install
     touch "$BUILD/mbedtls.done"
   fi
@@ -112,7 +117,7 @@ CROSS
   meson_build libplacebo -Dvulkan=disabled -Dopengl=enabled -Dd3d11=disabled -Ddemos=false -Dtests=false \
     -Dlcms=disabled -Dshaderc=disabled -Dglslang=disabled -Dlibdovi=disabled -Dxxhash=disabled
   # No iconv before API 28.
-  meson_build mpv -Dlibbluray=enabled -Dlibmpv=true -Dcplayer=false -Dlua=disabled -Djavascript=disabled -Diconv=disabled \
+  meson_build mpv -Dsysconfdir=/etc -Dlibbluray=enabled -Dlibmpv=true -Dcplayer=false -Dlua=disabled -Djavascript=disabled -Diconv=disabled \
     -Dmanpage-build=disabled -Dhtml-build=disabled -Dpdf-build=disabled
 
   OUT="$WORK/jniLibs/${JNI_ABIS[$abi]}"
@@ -146,6 +151,9 @@ CROSS
     "$BUILD/last_pictures.o" -Wl,--wrap=avcodec_send_packet,--wrap=avcodec_receive_frame $(pkg-config --static --libs mpv) -llog -landroid \
     -static-libstdc++ -Wl,--gc-sections -Wl,--icf=all -Wl,--exclude-libs,ALL \
     -Wl,--version-script="$ROOT/android/jni/exports.map" -Wl,-z,max-page-size=16384 -Wl,--no-undefined -s
+  if grep -aF "$HOME/" "$OUT/libkobmpv.so" | strings | grep -F "$HOME/"; then
+    echo "libkobmpv.so names paths of this machine" >&2; exit 1
+  fi
 done
 
 # Packaged on the host: AGP's jlink step fails under JDK 22+.
