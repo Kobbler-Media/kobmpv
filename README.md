@@ -143,6 +143,12 @@ image alike, and disc menus, into a second transparent window the app lays over 
 their own: scaling one PGS line takes a Chromecast HD up to 90 ms, longer than pictures are queued ahead.
 `android/test.sh` covers the window against a stand-in for `ANativeWindow`.
 
+## A clip's last pictures on Android
+
+FFmpeg's MediaCodec decoder can answer "send more" when it has been told there is no more, if the output's format only
+becomes known then. mpv then waits for ever, and a menu's single still picture never showed.
+`android/decode/last_pictures.c`, between the two by `--wrap`, asks again.
+
 ## The binding
 
 `dev.kobbler.mpv.Mpv` mirrors mpv's client API (`mpv/client.h`): options, commands (sync
