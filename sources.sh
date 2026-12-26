@@ -17,6 +17,7 @@ fetch freetype "https://download.savannah.gnu.org/releases/freetype/freetype-$FR
 fetch fribidi "https://github.com/fribidi/fribidi/releases/download/v$FRIBIDI_VERSION/fribidi-$FRIBIDI_VERSION.tar.xz"
 fetch harfbuzz "https://github.com/harfbuzz/harfbuzz/releases/download/$HARFBUZZ_VERSION/harfbuzz-$HARFBUZZ_VERSION.tar.xz"
 fetch libass "https://github.com/libass/libass/releases/download/$LIBASS_VERSION/libass-$LIBASS_VERSION.tar.xz"
+fetch libdisplay-info "https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/$LIBDISPLAY_INFO_VERSION/downloads/libdisplay-info-$LIBDISPLAY_INFO_VERSION.tar.xz"
 fetch mpv "https://github.com/mpv-player/mpv/archive/refs/tags/v$MPV_VERSION.tar.gz"
 # libplacebo's release archives leave out the submodules (glad, jinja, Vulkan headers) it builds with.
 [ -d "$SRC/libplacebo" ] || git clone -q --depth 1 --recurse-submodules --shallow-submodules \

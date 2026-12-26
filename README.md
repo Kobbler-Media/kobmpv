@@ -36,7 +36,7 @@ never reaches.
 ## Linux
 
 `linux/build.sh` builds upstream mpv's libmpv in an `archlinux:base-devel` container, against
-Arch's own FFmpeg, libplacebo, libass and friends, links bodyjar into it, and packs the stripped `libmpv.so.2` as
+Arch's own FFmpeg, libplacebo, libass and friends, links bodyjar and libdisplay-info into it, and packs the stripped `libmpv.so.2` as
 `work/linux/libmpv-linux-x64-<VERSION>.tar.gz` (published to `linux-v<VERSION>`). kobapp's
 desktop build unpacks it beside libvlc and loads it through `java.lang.foreign`; it needs those
 system libraries at run time, as the Arch desktop it ships to has.
@@ -46,6 +46,7 @@ system libraries at run time, as the Arch desktop it ships to has.
 | Render API on OpenGL (`vo=libmpv`) | The app draws mpv's picture into textures of its own EGL context on the UI's display, as it does VLC's. |
 | `DRM_DISPLAY_V2` with the UI's render node | VA-API pictures import as GL textures only on the GPU the UI renders on. |
 | EGL, DRM, VA-API and CUDA interop required (`libdisplay-info`, `ffnvcodec-headers`) | Without them meson drops mpv's GPU interops quietly, and `hwdec=auto-safe` falls back to copying NVDEC pictures through system memory. |
+| libdisplay-info linked statically, none of it exported | Its soname moves with every minor release, and Arch derivatives lag behind the container: built against `.so.4`, libmpv would not load where `.so.3` is installed. |
 | No cplayer, Lua, JavaScript, X11, Wayland or Vulkan | The app owns the window and the input; nothing scripts the player. |
 
 ## Build choices
