@@ -21,6 +21,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "kobmpv_bd.h"
 #include "stream/stream.h"
 
 int __real_stream_control(stream_t *s, int cmd, void *arg);
@@ -185,7 +186,11 @@ uint32_t __wrap_bd_get_titles(BLURAY *bd, uint8_t flags, uint32_t min_length) {
 // mpv calls it to start a disc with its menus, and never for a title.
 int __wrap_bd_play(BLURAY *bd) {
     menus *m = find(bd, true);
-    if (!m || (!m->clock && pthread_create(&m->clock, NULL, clock_thread, m))) return 0;
+    if (!m) return 0;
+    if (!m->clock) {
+        if (pthread_create(&m->clock, NULL, clock_thread, m)) return 0;
+        kobmpv_bd_menus(true);
+    }
     return __real_bd_play(bd);
 }
 
@@ -203,6 +208,7 @@ static void forget(BLURAY *bd) {
         pthread_cond_signal(&m->moved);
         pthread_mutex_unlock(&m->lock);
         pthread_join(m->clock, NULL);
+        kobmpv_bd_menus(false);
     }
     pthread_mutex_destroy(&m->lock);
     pthread_cond_destroy(&m->moved);

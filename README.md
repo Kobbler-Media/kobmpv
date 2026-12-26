@@ -97,8 +97,8 @@ mpv's `bd://` hands its device to the disc library, which reads only local paths
 `common/kobmpv_bd.c` opens `http(s)://` ones through its public file hook (`bd_register_file`):
 over FFmpeg's HTTP client in 1 MiB chunks, each its own bounded request so one kept-alive
 connection serves every seek (a fresh TLS handshake costs a slow TV most of a second). The last
-few chunks are kept, and reading on from one starts fetching the next ones ahead: mpv itself reads
-nothing ahead in a disc's menus.
+few chunks are kept, and reading on from one starts fetching the next, or the next six while a disc's menus
+run: mpv itself reads nothing ahead then.
 
 The app calls `kobmpv_bd_install(ca_file)` once per process: `Mpv.installDiscIo` on Android, a
 `java.lang.foreign` call into `libmpv.so.2` on Linux. iOS doesn't open discs.

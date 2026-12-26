@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host-side tests of the frame pacing (android/pacing), the overlay window (android/subtitles), a
-# clip's last pictures (android/decode) and disc menus (common).
+# clip's last pictures (android/decode), images over HTTP and disc menus (common).
 set -euo pipefail
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
@@ -18,3 +18,5 @@ COMMON="$SRC/../common"
 "$SRC/../bodyjar/build.sh" headers "$OUT/bluray"
 cc "${CFLAGS[@]}" -std=gnu23 -fsanitize=address,undefined -I"$COMMON/host" -I"$OUT/bluray/include" "$COMMON/kobmpv_menus-test.c" -lpthread -o "$OUT/menus-test"
 "$OUT/menus-test"
+cc "${CFLAGS[@]}" -std=gnu23 -fsanitize=address,undefined -I"$COMMON/host" -I"$OUT/bluray/include" "$COMMON/kobmpv_bd-test.c" -lpthread -o "$OUT/bd-test"
+"$OUT/bd-test"

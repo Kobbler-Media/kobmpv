@@ -13,13 +13,15 @@
 #include <string.h>
 
 // A disc's metadata is read in scattered small pieces: whole chunks turn hundreds of them into a
-// few range requests.
+// few range requests. One starts where it is asked for, as what is wanted next mostly lies a little
+// further on.
 #define CHUNK_SIZE (1 << 20)
+#define CHUNK_ALIGN (1 << 16)
 #define CHUNKS 12
-// Playing a disc with its menus, mpv reads nothing before it needs it. This many chunks are had in
-// advance, once the reads follow each other, so that the network's hiccups don't show.
-#define AHEAD 6
-#define IN_A_ROW 2
+// How many are had in advance while the reads follow each other. For a title mpv does that itself, and more
+// would only take a slow TV's CPU from the decoder as it starts. With menus the network's hiccups would show.
+#define AHEAD 1
+#define AHEAD_WITH_MENUS 6
 
 typedef struct {
     int64_t start; // -1 while it holds nothing
@@ -38,9 +40,10 @@ typedef struct {
     pthread_cond_t wanted, loaded;
     chunk chunks[CHUNKS];
     unsigned clock;
-    int64_t want; // the chunk a read waits for, or -1
-    int64_t last;
-    int in_a_row;
+    int64_t want; // where the chunk a read waits for starts, or -1
+    int64_t read_to; // from the server
+    const chunk *last; // read from
+    bool in_a_row;
     bool failed;
     atomic_bool closing;
 } image;
@@ -48,18 +51,30 @@ typedef struct {
 static BD_FILE_OPEN previous_file_open;
 static char *ca_file;
 static pthread_mutex_t install_lock = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int menus_running;
 
-static chunk *held(image *img, int64_t start) {
-    for (int i = 0; i < CHUNKS; i++)
-        if (img->chunks[i].start == start) return &img->chunks[i];
+void kobmpv_bd_menus(bool run) { atomic_fetch_add(&menus_running, run ? 1 : -1); }
+
+static chunk *held(image *img, int64_t pos) {
+    for (int i = 0; i < CHUNKS; i++) {
+        chunk *c = &img->chunks[i];
+        if (c->start >= 0 && pos >= c->start && pos < c->start + c->len) return c;
+    }
     return NULL;
 }
 
 static int64_t next_to_load(image *img) {
-    if (img->want >= 0 && !img->failed) return img->want;
-    for (int i = 1; img->in_a_row >= IN_A_ROW && i <= AHEAD; i++) {
-        int64_t start = img->last + (int64_t)i * CHUNK_SIZE;
-        if (start < img->size && !held(img, start)) return start;
+    if (img->want >= 0 && !img->failed && !held(img, img->want)) {
+        // FFmpeg reads through a small gap rather than seek over it.
+        int64_t gap = img->want - img->read_to;
+        return gap > 0 && gap <= CHUNK_SIZE - CHUNK_ALIGN ? img->read_to : img->want;
+    }
+    int ahead = !img->in_a_row ? 0 : atomic_load(&menus_running) ? AHEAD_WITH_MENUS : AHEAD;
+    const chunk *c = img->last;
+    for (int i = 0; i < ahead && c; i++) {
+        int64_t start = c->start + c->len;
+        if (start >= img->size) break;
+        if (!(c = held(img, start))) return start;
     }
     return -1;
 }
@@ -75,6 +90,12 @@ static int load(image *img, int64_t start, uint8_t *data) {
     return got;
 }
 
+static void read_on(image *img, const chunk *c, bool in_a_row) {
+    img->last = c;
+    img->in_a_row = in_a_row;
+    pthread_cond_signal(&img->wanted);
+}
+
 static void *loader(void *arg) {
     image *img = arg;
     pthread_mutex_lock(&img->lock);
@@ -88,18 +109,21 @@ static void *loader(void *arg) {
         for (int i = 1; i < CHUNKS; i++)
             if (img->chunks[i].used < c->used) c = &img->chunks[i];
         c->start = -1;
+        if (img->last == c) img->last = NULL;
         if (!c->data) c->data = malloc(CHUNK_SIZE);
         pthread_mutex_unlock(&img->lock);
         int got = c->data ? load(img, start, c->data) : 0;
         pthread_mutex_lock(&img->lock);
+        img->read_to = start + got;
+        bool wanted = img->want >= start && img->want < start + CHUNK_SIZE;
         if (got > 0) {
             *c = (chunk){start, got, ++img->clock, c->data};
-            if (img->want == start) img->want = -1;
-        } else if (img->want == start) {
+            if (wanted) img->want = -1;
+        } else if (wanted) {
             img->failed = true;
         } else {
             // What nobody waits for yet is asked for again when it is read.
-            img->in_a_row = 0;
+            img->in_a_row = false;
         }
         pthread_cond_broadcast(&img->loaded);
     }
@@ -107,20 +131,18 @@ static void *loader(void *arg) {
     return NULL;
 }
 
-static chunk *chunk_at(image *img, int64_t pos) {
-    int64_t start = pos - pos % CHUNK_SIZE;
-    if (start != img->last) {
-        img->in_a_row = start == img->last + CHUNK_SIZE ? img->in_a_row + 1 : 0;
-        img->last = start;
-        pthread_cond_signal(&img->wanted);
-    }
-    chunk *c = held(img, start);
-    if (!c) {
-        img->want = start;
+static const chunk *chunk_at(image *img, int64_t pos) {
+    chunk *c = held(img, pos);
+    bool next = img->last && pos == img->last->start + img->last->len;
+    if (c) {
+        if (c != img->last) read_on(img, c, next && img->in_a_row);
+    } else {
+        img->want = pos - pos % CHUNK_ALIGN;
         img->failed = false;
         pthread_cond_signal(&img->wanted);
-        while (!(c = held(img, start)) && !img->failed) pthread_cond_wait(&img->loaded, &img->lock);
+        while (!(c = held(img, pos)) && img->want >= 0 && !img->failed) pthread_cond_wait(&img->loaded, &img->lock);
         img->want = -1;
+        if (c) read_on(img, c, next);
     }
     if (c) c->used = ++img->clock;
     return c;
@@ -131,8 +153,8 @@ static int64_t image_read(BD_FILE_H *file, uint8_t *buf, int64_t size) {
     int64_t done = 0;
     pthread_mutex_lock(&img->lock);
     while (done < size && img->at < img->size) {
-        chunk *c = chunk_at(img, img->at);
-        if (!c || img->at - c->start >= c->len) break;
+        const chunk *c = chunk_at(img, img->at);
+        if (!c) break;
         int64_t n = c->len - (img->at - c->start);
         if (n > size - done) n = size - done;
         memcpy(buf + done, c->data + (img->at - c->start), (size_t)n);
@@ -194,7 +216,6 @@ static BD_FILE_H *file_open(const char *path, const char *mode) {
     pthread_cond_init(&img->loaded, NULL);
     for (int i = 0; i < CHUNKS; i++) img->chunks[i].start = -1;
     img->want = -1;
-    img->last = -CHUNK_SIZE * INT64_C(2);
     AVDictionary *opts = NULL;
     pthread_mutex_lock(&install_lock);
     if (ca_file) av_dict_set(&opts, "ca_file", ca_file, 0);
@@ -218,7 +239,15 @@ static BD_FILE_H *file_open(const char *path, const char *mode) {
         .read = image_read,
         .write = image_write,
     };
-    if (img->size > 0 && !pthread_create(&img->loader, NULL, loader, img)) return &img->file;
+    // The beginning, which lists the disc's files, comes with opening it.
+    chunk *first = &img->chunks[0];
+    if (img->size > 0 && (first->data = malloc(CHUNK_SIZE))) first->len = load(img, 0, first->data);
+    first->start = 0;
+    img->read_to = first->len;
+    first->used = img->clock = 1;
+    img->last = first;
+    img->in_a_row = true;
+    if (first->len > 0 && !pthread_create(&img->loader, NULL, loader, img)) return &img->file;
     image_free(img);
     return NULL;
 }

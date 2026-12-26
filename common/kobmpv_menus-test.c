@@ -4,6 +4,9 @@
 #include <assert.h>
 #include <stdio.h>
 
+static int menus_running;
+void kobmpv_bd_menus(bool run) { menus_running += run ? 1 : -1; }
+
 static BD_EVENT next;
 static int data;
 static uint64_t place;
@@ -237,11 +240,20 @@ static void time_runs_on_under_a_picture_shown_for_long(void) {
     __wrap_bd_close(disc);
 }
 
+static void an_image_is_read_ahead_while_its_menus_run(void) {
+    start();
+    __wrap_bd_play(disc);
+    assert(menus_running == 1);
+    __wrap_bd_close(disc);
+    assert(menus_running == 0);
+}
+
 static void a_title_is_none_of_our_business(void) {
     data = 0;
     next = (BD_EVENT){BD_EVENT_STILL_TIME, 5};
     assert(read_disc(192) == 0 && event.param == 5);
     __wrap_bd_close(disc);
+    assert(menus_running == 0);
 }
 
 int main(void) {
@@ -254,6 +266,7 @@ int main(void) {
     the_disc_hears_the_time_without_being_read();
     time_runs_on_under_a_picture_shown_for_long();
     a_jump_before_the_first_picture_is_no_end();
+    an_image_is_read_ahead_while_its_menus_run();
     a_title_is_none_of_our_business();
     puts("menus: ok");
 }
