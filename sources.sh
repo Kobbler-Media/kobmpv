@@ -18,9 +18,6 @@ fetch fribidi "https://github.com/fribidi/fribidi/releases/download/v$FRIBIDI_VE
 fetch harfbuzz "https://github.com/harfbuzz/harfbuzz/releases/download/$HARFBUZZ_VERSION/harfbuzz-$HARFBUZZ_VERSION.tar.xz"
 fetch libass "https://github.com/libass/libass/releases/download/$LIBASS_VERSION/libass-$LIBASS_VERSION.tar.xz"
 fetch mpv "https://github.com/mpv-player/mpv/archive/refs/tags/v$MPV_VERSION.tar.gz"
-# libbluray builds libudfread from a submodule its release archives leave out.
-[ -d "$SRC/libbluray" ] || git clone -q --depth 1 --recurse-submodules --shallow-submodules \
-  -b "$LIBBLURAY_VERSION" https://code.videolan.org/videolan/libbluray.git "$SRC/libbluray"
 # libplacebo's release archives leave out the submodules (glad, jinja, Vulkan headers) it builds with.
 [ -d "$SRC/libplacebo" ] || git clone -q --depth 1 --recurse-submodules --shallow-submodules \
   -b "$LIBPLACEBO_VERSION" https://code.videolan.org/videolan/libplacebo.git "$SRC/libplacebo"

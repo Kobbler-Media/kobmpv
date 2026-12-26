@@ -4,8 +4,8 @@ libmpv as kobbler's apps ship it: upstream [mpv](https://mpv.io) and the librari
 at the releases pinned in `versions.env`, **with no patches**. What this repo owns is the
 build, the packaging and a thin JNI binding.
 
-- **Android** — mpv, FFmpeg, libplacebo, libass (with FreeType, FriBidi, HarfBuzz), libbluray
-  (with libudfread), dav1d and mbedtls, cross-compiled with the NDK as static libraries and linked with our JNI binding
+- **Android** — mpv, FFmpeg, libplacebo, libass (with FreeType, FriBidi, HarfBuzz),
+  [bodyjar](https://github.com/Kobbler-Media/bodyjar), dav1d and mbedtls, cross-compiled with the NDK as static libraries and linked with our JNI binding
   (`android/jni/mpv_jni.c`) into one `libkobmpv.so` per ABI (arm64-v8a, armeabi-v7a,
   x86_64). kobapp depends on it as `dev.kobbler.mpv:libmpv-android:<VERSION>` and plays
   through it when Settings → Player is set to mpv.
@@ -36,7 +36,7 @@ never reaches.
 ## Linux
 
 `linux/build.sh` builds upstream mpv's libmpv in an `archlinux:base-devel` container, against
-Arch's own FFmpeg, libplacebo, libass and friends, and packs the stripped `libmpv.so.2`, with `libkobmpv-bd.so` (see below), as
+Arch's own FFmpeg, libplacebo, libass and friends, links bodyjar into it, and packs the stripped `libmpv.so.2` as
 `work/linux/libmpv-linux-x64-<VERSION>.tar.gz` (published to `linux-v<VERSION>`). kobapp's
 desktop build unpacks it beside libvlc and loads it through `java.lang.foreign`; it needs those
 system libraries at run time, as the Arch desktop it ships to has.
@@ -52,7 +52,7 @@ system libraries at run time, as the Arch desktop it ships to has.
 
 | Choice | Why |
 |---|---|
-| libbluray, titles only | No BD-J (menus), metadata or fonts. kobapp loads `bd://mpls/<playlist>/<image URL>` and the image stays on the server, read with range requests (below). No dvdnav or cdda. |
+| bodyjar for libbluray | It has libbluray's API and also runs discs' menus, HDMV and BD-J, without a JVM. kobapp loads `bd://mpls/<playlist>/<image URL>` or `bd://menu/<image URL>`, and the image stays on the server, read with range requests (below). It is linked statically and none of it is exported, so neither the system's libbluray nor VLC's copy ever meets it. No dvdnav or cdda. |
 | Our own libass font provider, no fontconfig | libass has none for Android. `android/fonts/ass_system_fonts.c` reads `/system/fonts` and falls back glyph by glyph, so every script the system can draw shows. It stands in for libass's fontconfig provider, so libass stays unpatched: compare it with `ass_fontconfig.c` whenever `LIBASS_VERSION` moves. |
 | No muxers, encoders or devices in FFmpeg | Playback never writes a file. |
 | mbedtls 3.6 LTS | FFmpeg's TLS backend does not build against mbedtls 4. It verifies servers against the system's CAs, which kobapp hands it as one PEM (`MpvCertificates.kt`). |
@@ -70,7 +70,8 @@ linux/publish.sh                 # → the linux-v<VERSION> release
 ```
 
 Needs the NDK named in `versions.env` (`ANDROID_NDK_HOME` overrides where it is), meson,
-ninja, cmake, pkg-config, bsdtar and a JDK 21 for packaging (`KOBMPV_JAVA_HOME`). Each
+ninja, cmake, pkg-config, bsdtar, rustup for bodyjar and a JDK 21 for packaging (`KOBMPV_JAVA_HOME`).
+`BODYJAR_SRC=<checkout>` builds a bodyjar other than the commit in `versions.env`. Each
 dependency is built once per ABI under `work/build/<abi>` (a `.done` stamp); delete it to
 rebuild one. To try a build in kobapp before releasing it: `-Pkobmpv.maven=<kobmpv>/work/maven`.
 
@@ -92,19 +93,36 @@ built once per SDK under `work/build/<sdk>`, as on Android. To try a build in ko
 
 ## Blu-ray images over HTTP
 
-mpv's `bd://` hands its device to libbluray, which reads only local paths. `common/kobmpv_bd.c`
-fills that gap with libbluray's public file and directory hooks (`bd_register_file`,
-`bd_register_dir`): an `http(s)://` device is presented as an unpacked disc, whose files are read
-from the image's UDF file system by libudfread, over FFmpeg's HTTP client in 1 MiB chunks, each
-its own bounded request so one kept-alive connection serves every seek (a fresh TLS handshake
-costs a slow TV most of a second). A `#playlist=N` suffix on the device lists only that playlist
-in `BDMV/PLAYLIST`: libbluray otherwise parses every playlist on the disc before opening one. mpv
-and libbluray stay unpatched. libbluray's own route for an image behind the hooks is no use: it
-seeks with its arguments swapped, so a hooked image never mounts.
+mpv's `bd://` hands its device to the disc library, which reads only local paths.
+`common/kobmpv_bd.c` opens `http(s)://` ones through its public file hook (`bd_register_file`):
+over FFmpeg's HTTP client in 1 MiB chunks, each its own bounded request so one kept-alive
+connection serves every seek (a fresh TLS handshake costs a slow TV most of a second). The last
+few chunks are kept, and reading on from one starts fetching the next ones ahead: mpv itself reads
+nothing ahead in a disc's menus.
 
 The app calls `kobmpv_bd_install(ca_file)` once per process: `Mpv.installDiscIo` on Android, a
-`java.lang.foreign` call into `lib/libkobmpv-bd.so` on Linux (Arch's libbluray keeps its
-libudfread private, so a static copy is linked in). iOS doesn't open discs yet.
+`java.lang.foreign` call into `libmpv.so.2` on Linux. iOS doesn't open discs.
+
+## Disc menus
+
+mpv plays menus itself: `bd://menu/<device>`, the `discnav` command and `disc-menu-active`. A few
+things it gets wrong are put right without patching it, by `common/kobmpv_menus.c`. The linker puts that
+between mpv and bodyjar (`--wrap`, the functions in `common/kobmpv_menus.wrap`):
+
+- A page shown for so many seconds was skipped at once; it stands for its time.
+- A disc that draws before it plays any video, or that has no title at all, did not open; it gets a black picture to
+  draw on (`common/black.m2ts`).
+- The last pictures of a clip came up to a second late when the disc waited for them.
+- The disc heard the time only as mpv read on, and in whole pictures, so a menu over a quiet background came late, and
+  a page of one picture went by in a second.
+- A disc that jumped again before its first picture was taken to be over.
+
+It reads mpv's private `stream/stream.h` and the first field of `stream_bluray.c`'s own state: compare it
+with both whenever `MPV_VERSION` moves. `android/test.sh` runs it between a stand-in for mpv and one for the disc.
+
+Menus also want these of the player: `cache-pause=no` and `keep-open=no`, as one clip follows another without a new
+load, `audio-buffer=1`, as mpv reads nothing ahead for the sound, and `demuxer-lavf-analyzeduration=0.1` with
+`demuxer-lavf-o=max_probe_packets=1`, or FFmpeg reads a quiet background to its end before showing any of it.
 
 ## Frame pacing on Android
 
@@ -117,10 +135,10 @@ picked by `android/pacing` (kobvlc's code). It builds against mpv's private head
 mpv's own file whenever `MPV_VERSION` moves. `android/test.sh` runs the pacing against simulated
 panels and clocks.
 
-## Subtitles on Android
+## Subtitles and menus on Android
 
 mpv's `mediacodec_embed` draws no subtitles: the picture never passes through the GPU. Ours draws them, text and
-image alike, into a second transparent window the app lays over the video (`Mpv.setSubtitleSurface`,
+image alike, and disc menus, into a second transparent window the app lays over the video (`Mpv.setSubtitleSurface`,
 `android/subtitles`), as libVLC does, so a title with subtitles still goes straight to the screen. They have a thread of
 their own: scaling one PGS line takes a Chromecast HD up to 90 ms, longer than pictures are queued ahead.
 `android/test.sh` covers the window against a stand-in for `ANativeWindow`.

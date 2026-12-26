@@ -1,0 +1,7 @@
+--wrap=stream_control
+--wrap=bd_get_titles
+--wrap=bd_play
+--wrap=bd_close
+--wrap=bd_read_ext
+--wrap=bd_tell
+--wrap=bd_register_argb_overlay_proc

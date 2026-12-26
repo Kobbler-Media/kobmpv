@@ -23,6 +23,7 @@ export PATH="$TOOLCHAIN/bin:$PATH"
 
 declare -A TRIPLETS=([arm64]=aarch64-linux-android [arm]=armv7a-linux-androideabi [x86_64]=x86_64-linux-android)
 declare -A JNI_ABIS=([arm64]=arm64-v8a [arm]=armeabi-v7a [x86_64]=x86_64)
+declare -A RUST_TARGETS=([arm64]=aarch64-linux-android [arm]=thumbv7neon-linux-androideabi [x86_64]=x86_64-linux-android)
 declare -A CPU_FAMILIES=([arm64]=aarch64 [arm]=arm [x86_64]=x86_64)
 
 # shellcheck source=../sources.sh
@@ -107,8 +108,7 @@ CROSS
     -Dcairo=disabled -Dicu=disabled -Dfreetype=enabled
   # Android has no config for fontconfig to read: our own provider (android/fonts) answers in its place.
   meson_build libass -Dc_args=-DCONFIG_FONTCONFIG=1 -Dfontconfig=disabled -Drequire-system-font-provider=false -Dlibunibreak=disabled -Dasm=$([ $x86 = 1 ] && echo disabled || echo auto)
-  # No BD-J (menus), metadata or fonts: titles only, opened by playlist.
-  meson_build libbluray -Dembed_udfread=false -Denable_tools=false -Dbdj_jar=disabled -Dfontconfig=disabled -Dfreetype=disabled -Dlibxml2=disabled
+  "$ROOT/bodyjar/build.sh" "${RUST_TARGETS[$abi]}" "$PREFIX"
   meson_build libplacebo -Dvulkan=disabled -Dopengl=enabled -Dd3d11=disabled -Ddemos=false -Dtests=false \
     -Dlcms=disabled -Dshaderc=disabled -Dglslang=disabled -Dlibdovi=disabled -Dxxhash=disabled
   # No iconv before API 28.
@@ -131,13 +131,16 @@ CROSS
   "$CC" -c -o "$BUILD/ass_system_fonts.o" $CFLAGS -Wall -I"$SRC/libass/libass" -I"$BUILD/libass" -I"$PREFIX/include/freetype2" \
     "$ROOT/android/fonts/ass_system_fonts.c"
 
+  "$CC" -c -o "$BUILD/kobmpv_menus.o" $CFLAGS -std=gnu23 -Wall -I"$BUILD/mpv" -I"$SRC/mpv" -I"$SRC/mpv/include" -I"$PREFIX/include" \
+    "$ROOT/common/kobmpv_menus.c"
+
   # Everything static, only the JNI entry points exported: the process also holds libvlc's own
   # FFmpeg, and libc++_shared.so would clash with the copy other AARs ship.
   # shellcheck disable=SC2046
   "$CXX" -shared -o "$OUT/libkobmpv.so" -I"$PREFIX/include" -O2 -fPIC -I"$ROOT/common" -I"$ROOT/android/subtitles" \
     -x c "$ROOT/android/jni/mpv_jni.c" "$ROOT/common/kobmpv_bd.c" -x none \
     "$BUILD/vo_mediacodec_embed.o" "$BUILD/pacing.o" "$BUILD/vsync.o" "$BUILD/vsync_fit.o" "$BUILD/subtitle_window.o" "$BUILD/ass_system_fonts.o" \
-    $(pkg-config --static --libs mpv libudfread) -llog -landroid \
+    "$BUILD/kobmpv_menus.o" -Wl,@"$ROOT/common/kobmpv_menus.wrap" $(pkg-config --static --libs mpv) -llog -landroid \
     -static-libstdc++ -Wl,--gc-sections -Wl,--icf=all -Wl,--exclude-libs,ALL \
     -Wl,--version-script="$ROOT/android/jni/exports.map" -Wl,-z,max-page-size=16384 -Wl,--no-undefined -s
 done
