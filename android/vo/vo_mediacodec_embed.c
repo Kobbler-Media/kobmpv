@@ -17,7 +17,7 @@
 
 // Takes the place of mpv's own output of this name, which shows each picture the moment its
 // thread wakes. This one hands pictures to MediaCodec ahead of time with the vsync each is due on,
-// and draws the subtitles mpv's own leaves out, into a window the app lays over the video.
+// and draws the subtitles and disc menus mpv's own leaves out, into a window the app lays over the video.
 
 #include <time.h>
 
@@ -127,7 +127,7 @@ static void draw_subtitles(struct vo *vo, double pts)
     if (!subtitle_window_Acquire(p->subtitles, &res.w, &res.h))
         return;
 
-    struct sub_bitmap_list *list = osd_render(vo->osd, res, pts, OSD_DRAW_SUB_ONLY, mp_draw_sub_formats);
+    struct sub_bitmap_list *list = osd_render(vo->osd, res, pts, 0, mp_draw_sub_formats);
     struct mp_rect drawn[1], changed[1];
     int num_drawn, num_changed;
     struct mp_image *picture = mp_draw_sub_overlay(p->subtitle_cache, list, drawn, 1, &num_drawn,
@@ -163,7 +163,8 @@ static MP_THREAD_VOID subtitle_thread(void *arg)
     MP_THREAD_RETURN();
 }
 
-// For the picture at pts, or with MP_NOPTS_VALUE for the one last shown. Behind, the thread skips to the latest.
+// For the picture at pts, or with MP_NOPTS_VALUE for the one last shown, if any: a disc's menu may come before its
+// first picture. Behind, the thread skips to the latest.
 static void request_subtitles(struct priv *p, double pts)
 {
     if (!p->subtitles)
@@ -171,7 +172,7 @@ static void request_subtitles(struct priv *p, double pts)
     mp_mutex_lock(&p->lock);
     if (pts != MP_NOPTS_VALUE)
         p->pts = pts;
-    p->due = p->pts != MP_NOPTS_VALUE;
+    p->due = true;
     mp_cond_signal(&p->wakeup);
     mp_mutex_unlock(&p->lock);
 }
