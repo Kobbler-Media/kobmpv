@@ -33,6 +33,8 @@ static uint64_t read_to; // playlist time
 uint64_t bd_tell_time(BLURAY *bd) { (void)bd; return read_to; }
 static uint32_t titles;
 uint32_t __real_bd_get_titles(BLURAY *bd, uint8_t flags, uint32_t min_length) { (void)bd; (void)flags; (void)min_length; return titles; }
+static BLURAY_DISC_INFO disc_info;
+const BLURAY_DISC_INFO *bd_get_disc_info(BLURAY *bd) { (void)bd; return &disc_info; }
 int __real_bd_play(BLURAY *bd) { (void)bd; return 1; }
 void __real_bd_close(BLURAY *bd) { (void)bd; }
 uint64_t __real_bd_tell(BLURAY *bd) { (void)bd; return place; }
@@ -181,6 +183,33 @@ static void the_disc_hears_the_time_without_being_read(void) {
     assert(told(1) == -1);
 }
 
+static void allows(uint32_t forbidden) {
+    next = (BD_EVENT){BD_EVENT_UO_MASK_CHANGED, forbidden};
+    read_disc(192);
+}
+
+static void the_top_menu_can_be_called_while_the_disc_has_one_and_allows_it(void) {
+    disc_info.top_menu_supported = 1;
+    start();
+    assert(kobmpv_top_menu(&stream));
+    assert(kobmpv_top_menu_changed(&stream) && !kobmpv_top_menu_changed(&stream));
+    allows(BLURAY_UO_MENU_CALL | BLURAY_UO_TITLE_SEARCH);
+    assert(event.event == BD_EVENT_UO_MASK_CHANGED);
+    assert(!kobmpv_top_menu(&stream));
+    assert(kobmpv_top_menu_changed(&stream) && !kobmpv_top_menu_changed(&stream));
+    allows(BLURAY_UO_TITLE_SEARCH);
+    assert(kobmpv_top_menu(&stream));
+    __wrap_bd_close(disc);
+    assert(!kobmpv_top_menu(&stream));
+
+    disc_info.top_menu_supported = 0;
+    start();
+    assert(!kobmpv_top_menu(&stream));
+    allows(0);
+    assert(!kobmpv_top_menu(&stream) && !kobmpv_top_menu_changed(&stream));
+    __wrap_bd_close(disc);
+}
+
 static bool never_ends(void) {
     struct stream_nav_state nav = {0};
     __wrap_stream_control(&stream, STREAM_CTRL_GET_NAV_STATE, &nav);
@@ -263,6 +292,7 @@ int main(void) {
     a_disc_that_draws_before_it_plays_gets_a_black_picture();
     the_end_of_a_clip_is_held_until_the_disc_goes_on();
     a_disc_of_nothing_but_menus_opens();
+    the_top_menu_can_be_called_while_the_disc_has_one_and_allows_it();
     the_disc_hears_the_time_without_being_read();
     time_runs_on_under_a_picture_shown_for_long();
     a_jump_before_the_first_picture_is_no_end();

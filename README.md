@@ -67,6 +67,7 @@ android/build.sh                 # every ABI → work/maven
 android/build.sh arm64           # just those
 android/publish.sh               # work/maven → a GitHub release kobapp resolves from
 linux/build.sh                   # → work/linux/libmpv-linux-x64-<VERSION>.tar.gz (needs docker)
+linux/test.sh <discs>            # plays bodyjar's test discs in the libmpv linux/build.sh built
 linux/publish.sh                 # → the linux-v<VERSION> release
 ```
 
@@ -118,8 +119,15 @@ between mpv and bodyjar (`--wrap`, the functions in `common/kobmpv_menus.wrap`):
   a page of one picture went by in a second.
 - A disc that jumped again before its first picture was taken to be over.
 
-It reads mpv's private `stream/stream.h` and the first field of `stream_bluray.c`'s own state: compare it
-with both whenever `MPV_VERSION` moves. `android/test.sh` runs it between a stand-in for mpv and one for the disc.
+`common/kobmpv_top_menu.c` adds a property mpv lacks, `disc-top-menu`: a flag, true while `discnav menu` would be
+carried out. It is false on a disc without a top menu, while the present title, playlist or menu page forbids the call, and
+without menus (`bd://mpls/…`); it is unavailable, as `disc-menu-active` is, when no disc plays. In the top menu itself it is true
+where the disc allows the call, which goes back to the menu's beginning. Observers hear of changes as they do for
+`disc-menu-active`. `linux/test.sh <discs>` plays bodyjar's test discs (its `tools/test-discs`) to check it.
+
+They read mpv's private headers and the first field of `stream_bluray.c`'s own state, and rely on `command_init` sorting
+its table once and on the playback loop calling `disc_nav_update`: compare them with all of that whenever `MPV_VERSION` moves. `android/test.sh` runs
+`kobmpv_menus.c` between a stand-in for mpv and one for the disc.
 
 Menus also want these of the player: `cache-pause=no` and `keep-open=no`, as one clip follows another without a new
 load, `audio-buffer=1`, as mpv reads nothing ahead for the sound, and `demuxer-lavf-analyzeduration=0.1` with

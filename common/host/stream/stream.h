@@ -11,7 +11,7 @@ typedef struct {
     const char *name;
 } stream_info_t;
 
-typedef struct {
+typedef struct stream {
     const stream_info_t *info;
     void *priv;
 } stream_t;

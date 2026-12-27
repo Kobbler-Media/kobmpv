@@ -5,3 +5,5 @@
 --wrap=bd_read_ext
 --wrap=bd_tell
 --wrap=bd_register_argb_overlay_proc
+--wrap=m_property_list_sort
+--wrap=disc_nav_update

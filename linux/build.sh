@@ -38,7 +38,7 @@ docker run --rm -v "$SRC/mpv:/src:ro" -v "$SRC/libdisplay-info:/libdisplay-info:
       -Degl=enabled -Ddrm=enabled -Dvaapi=enabled -Dvaapi-drm=enabled -Dcuda-hwaccel=enabled -Dcuda-interop=enabled -Dlua=disabled -Djavascript=disabled \
       -Dx11=disabled -Dwayland=disabled -Dvulkan=disabled -Dmanpage-build=disabled \
       -Dhtml-build=disabled -Dpdf-build=disabled >/dev/null
-    for c in bd menus; do
+    for c in bd menus top_menu; do
       gcc -c -std=gnu23 -fPIC -fvisibility=hidden -O2 -Wall -o /tmp/kobmpv_$c.o /common/kobmpv_$c.c -I/tmp/build -I/src -I/src/include \
         $(pkg-config --cflags libbluray libavformat libavutil libplacebo)
     done

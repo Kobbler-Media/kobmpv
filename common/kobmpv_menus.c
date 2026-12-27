@@ -22,6 +22,7 @@
 #include <time.h>
 
 #include "kobmpv_bd.h"
+#include "kobmpv_menus.h"
 #include "stream/stream.h"
 
 int __real_stream_control(stream_t *s, int cmd, void *arg);
@@ -44,6 +45,8 @@ typedef struct menus {
     void *handle;
     bd_argb_overlay_proc_f draw;
     atomic_bool drawn;
+    atomic_bool top_menu; // can be called
+    bool top_menu_told;
 
     // bd_set_scr waits while the disc reads from the network, which must not hold up the player.
     pthread_t clock;
@@ -183,6 +186,10 @@ uint32_t __wrap_bd_get_titles(BLURAY *bd, uint8_t flags, uint32_t min_length) {
     return n ? n : 1;
 }
 
+static void allow_top_menu(menus *m, bool allowed) {
+    atomic_store(&m->top_menu, allowed && bd_get_disc_info(m->bd)->top_menu_supported);
+}
+
 // mpv calls it to start a disc with its menus, and never for a title.
 int __wrap_bd_play(BLURAY *bd) {
     menus *m = find(bd, true);
@@ -191,6 +198,7 @@ int __wrap_bd_play(BLURAY *bd) {
         if (pthread_create(&m->clock, NULL, clock_thread, m)) return 0;
         kobmpv_bd_menus(true);
     }
+    allow_top_menu(m, true);
     return __real_bd_play(bd);
 }
 
@@ -284,13 +292,30 @@ static void fails(menus *m) {
     pthread_mutex_unlock(&m->lock);
 }
 
+static menus *in_stream(stream_t *s) {
+    if (!s->priv || !s->info || strcmp(s->info->name, "bd")) return NULL;
+    return find(*(BLURAY **)s->priv, false); // the first field of stream_bluray.c's own
+}
+
+bool kobmpv_top_menu(stream_t *s) {
+    menus *m = in_stream(s);
+    return m && atomic_load(&m->top_menu);
+}
+
+bool kobmpv_top_menu_changed(stream_t *s) {
+    menus *m = in_stream(s);
+    if (!m) return false;
+    bool now = atomic_load(&m->top_menu), changed = now != m->top_menu_told;
+    m->top_menu_told = now;
+    return changed;
+}
+
 int __wrap_stream_control(stream_t *s, int cmd, void *arg) {
     int result = __real_stream_control(s, cmd, arg);
     if (cmd != STREAM_CTRL_SET_PLAYBACK_TIME && cmd != STREAM_CTRL_SET_PLAYBACK_RATE && cmd != STREAM_CTRL_NAV_DRAIN_ACK &&
         cmd != STREAM_CTRL_GET_NAV_STATE)
         return result;
-    if (!s->priv || !s->info || strcmp(s->info->name, "bd")) return result;
-    menus *m = find(*(BLURAY **)s->priv, false); // the first field of stream_bluray.c's own
+    menus *m = in_stream(s);
     if (!m) return result;
     if (cmd == STREAM_CTRL_SET_PLAYBACK_TIME) shows(m, *(double *)arg);
     else if (cmd == STREAM_CTRL_SET_PLAYBACK_RATE) runs_at(m, *(double *)arg);
@@ -332,6 +357,9 @@ int __wrap_bd_read_ext(BLURAY *bd, unsigned char *buf, int len, BD_EVENT *event)
         if (n == 0 && !m->played && atomic_load(&m->drawn)) return read_black(m, buf, len, event);
         // Without room for data mpv is waiting for a jump to settle, and asks again at once.
         if (len == 0) nanosleep(&(struct timespec){.tv_nsec = 5000000}, NULL);
+        break;
+    case BD_EVENT_UO_MASK_CHANGED:
+        allow_top_menu(m, !(event->param & BLURAY_UO_MENU_CALL));
         break;
     case BD_EVENT_PLAYLIST:
         plays(m, event->param);

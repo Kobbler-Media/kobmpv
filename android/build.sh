@@ -136,8 +136,10 @@ CROSS
   "$CC" -c -o "$BUILD/ass_system_fonts.o" $CFLAGS -Wall -I"$SRC/libass/libass" -I"$BUILD/libass" -I"$PREFIX/include/freetype2" \
     "$ROOT/android/fonts/ass_system_fonts.c"
 
-  "$CC" -c -o "$BUILD/kobmpv_menus.o" $CFLAGS -std=gnu23 -Wall -I"$BUILD/mpv" -I"$SRC/mpv" -I"$SRC/mpv/include" -I"$PREFIX/include" \
-    "$ROOT/common/kobmpv_menus.c"
+  for c in menus top_menu; do
+    "$CC" -c -o "$BUILD/kobmpv_$c.o" $CFLAGS -std=gnu23 -Wall -I"$BUILD/mpv" -I"$SRC/mpv" -I"$SRC/mpv/include" -I"$PREFIX/include" \
+      "$ROOT/common/kobmpv_$c.c"
+  done
 
   "$CC" -c -o "$BUILD/last_pictures.o" $CFLAGS -Wall -I"$PREFIX/include" "$ROOT/android/decode/last_pictures.c"
 
@@ -147,7 +149,7 @@ CROSS
   "$CXX" -shared -o "$OUT/libkobmpv.so" -I"$PREFIX/include" -O2 -fPIC -I"$ROOT/common" -I"$ROOT/android/subtitles" \
     -x c "$ROOT/android/jni/mpv_jni.c" "$ROOT/common/kobmpv_bd.c" -x none \
     "$BUILD/vo_mediacodec_embed.o" "$BUILD/pacing.o" "$BUILD/vsync.o" "$BUILD/vsync_fit.o" "$BUILD/subtitle_window.o" "$BUILD/ass_system_fonts.o" \
-    "$BUILD/kobmpv_menus.o" -Wl,@"$ROOT/common/kobmpv_menus.wrap" \
+    "$BUILD/kobmpv_menus.o" "$BUILD/kobmpv_top_menu.o" -Wl,@"$ROOT/common/kobmpv_menus.wrap" \
     "$BUILD/last_pictures.o" -Wl,--wrap=avcodec_send_packet,--wrap=avcodec_receive_frame $(pkg-config --static --libs mpv) -llog -landroid \
     -static-libstdc++ -Wl,--gc-sections -Wl,--icf=all -Wl,--exclude-libs,ALL \
     -Wl,--version-script="$ROOT/android/jni/exports.map" -Wl,-z,max-page-size=16384 -Wl,--no-undefined -s
