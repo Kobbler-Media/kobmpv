@@ -118,15 +118,20 @@ between mpv and bodyjar (`--wrap`, the functions in `common/kobmpv_menus.wrap`):
 - The disc heard the time only as mpv read on, and in whole pictures, so a menu over a quiet background came late, and
   a page of one picture went by in a second.
 - A disc that jumped again before its first picture was taken to be over.
+- PAUSE in a disc's own menu only changed its label, and a paused film heard nothing from the disc. mpv now pauses and
+  goes on as the disc asks, so `pause` changes as if the app had set it, and the disc is listened to 25 times a second
+  while paused too: its RESUME works, menus open over the paused film, and one that leaves it plays what comes next. A
+  disc opened with `pause=yes` stays paused until the app says otherwise.
 
 `common/kobmpv_top_menu.c` adds a property mpv lacks, `disc-top-menu`: a flag, true while `discnav menu` would be
 carried out. It is false on a disc without a top menu, while the present title, playlist or menu page forbids the call, and
 without menus (`bd://mpls/…`); it is unavailable, as `disc-menu-active` is, when no disc plays. In the top menu itself it is true
 where the disc allows the call, which goes back to the menu's beginning. Observers hear of changes as they do for
-`disc-menu-active`. `linux/test.sh <discs>` plays bodyjar's test discs (its `tools/test-discs`) to check it.
+`disc-menu-active`. `linux/test.sh <discs>` plays bodyjar's test discs (its `tools/test-discs`) to check it, the pauses above, and
+that the sound track and subtitles picked in a menu are the ones that play.
 
 They read mpv's private headers and the first field of `stream_bluray.c`'s own state, and rely on `command_init` sorting
-its table once and on the playback loop calling `disc_nav_update`: compare them with all of that whenever `MPV_VERSION` moves. `android/test.sh` runs
+its table once, on the playback loop calling `disc_nav_update` and on its `set_pause_state` and `mp_set_timeout`: compare them with all of that whenever `MPV_VERSION` moves. `android/test.sh` runs
 `kobmpv_menus.c` between a stand-in for mpv and one for the disc.
 
 Menus also want these of the player: `cache-pause=no` and `keep-open=no`, as one clip follows another without a new

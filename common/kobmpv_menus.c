@@ -12,6 +12,9 @@
 // It also tells the disc the time only as it reads, and counts it in pictures. A quiet background is
 // read by the second and may show one picture for as long, and its menu would wait or come at once,
 // so the time is passed on as mpv's player says it and runs on in between.
+//
+// And it takes no notice of a disc that pauses its film or goes on with it, nor hears one while paused, as it
+// reads nothing then. The disc is listened to all the time, and what it asks for is told.
 #include <libbluray/bluray.h>
 #include <libbluray/overlay.h>
 #include <pthread.h>
@@ -39,6 +42,8 @@ static const unsigned char black_picture[] = {
 #embed "black.m2ts"
 };
 
+enum { ASKS_NOTHING, ASKS_PAUSE, ASKS_PLAY };
+
 typedef struct menus {
     struct menus *next;
     BLURAY *bd;
@@ -47,6 +52,11 @@ typedef struct menus {
     atomic_bool drawn;
     atomic_bool top_menu; // can be called
     bool top_menu_told;
+    atomic_int asks;
+
+    pthread_mutex_t reading; // held while mpv reads, so that events stay in their place between the data
+    BD_EVENT heard[64];
+    size_t heard_first, heard_count;
 
     // bd_set_scr waits while the disc reads from the network, which must not hold up the player.
     pthread_t clock;
@@ -79,6 +89,7 @@ static menus *find(BLURAY *bd, bool create) {
     while (m && m->bd != bd) m = m->next;
     if (!m && create && (m = calloc(1, sizeof(*m)))) {
         pthread_mutex_init(&m->lock, NULL);
+        pthread_mutex_init(&m->reading, NULL);
         pthread_cond_init(&m->moved, NULL);
         m->bd = bd;
         m->said = -1;
@@ -153,11 +164,51 @@ static int64_t clip_time(const menus *m, int64_t time) {
     return -1;
 }
 
+static void allow_top_menu(menus *m, bool allowed) {
+    atomic_store(&m->top_menu, allowed && bd_get_disc_info(m->bd)->top_menu_supported);
+}
+
+// Whether mpv is to have the event too: to it a pause is a page held.
+static bool hears(menus *m, const BD_EVENT *event) {
+    if (event->event == BD_EVENT_UO_MASK_CHANGED) allow_top_menu(m, !(event->param & BLURAY_UO_MENU_CALL));
+    if (event->event != BD_EVENT_STILL) return true;
+    atomic_store(&m->asks, event->param ? ASKS_PAUSE : ASKS_PLAY);
+    return !event->param;
+}
+
+#define COUNT(array) (sizeof(array) / sizeof(*(array)))
+
+static void listen(menus *m) {
+    if (pthread_mutex_trylock(&m->reading)) return;
+    for (BD_EVENT event; m->heard_count < COUNT(m->heard) && bd_get_event(m->bd, &event);)
+        if (hears(m, &event)) m->heard[(m->heard_first + m->heard_count++) % COUNT(m->heard)] = event;
+    pthread_mutex_unlock(&m->reading);
+}
+
+static int read_or_heard(menus *m, unsigned char *buf, int len, BD_EVENT *event) {
+    int n = 0;
+    pthread_mutex_lock(&m->reading);
+    if (m->heard_count) {
+        *event = m->heard[m->heard_first];
+        m->heard_first = (m->heard_first + 1) % COUNT(m->heard);
+        m->heard_count--;
+    } else {
+        do n = __real_bd_read_ext(m->bd, buf, len, event);
+        while (!hears(m, event) && n == 0);
+    }
+    pthread_mutex_unlock(&m->reading);
+    return n;
+}
+
 static void *clock_thread(void *arg) {
     menus *m = arg;
     int64_t told = -1;
     pthread_mutex_lock(&m->lock);
     while (!m->closing) {
+        pthread_mutex_unlock(&m->lock);
+        listen(m);
+        pthread_mutex_lock(&m->lock);
+        if (m->closing) break;
         int64_t time = m->said < 0 ? -1 : clip_time(m, showing(m));
         if (time < 0 || time == told) {
             if (time < 0) told = -1;
@@ -166,8 +217,7 @@ static void *clock_thread(void *arg) {
             until.tv_nsec += TICK_MS * 1000000;
             until.tv_sec += until.tv_nsec / 1000000000;
             until.tv_nsec %= 1000000000;
-            if (m->said < 0) pthread_cond_wait(&m->moved, &m->lock);
-            else pthread_cond_timedwait(&m->moved, &m->lock, &until);
+            pthread_cond_timedwait(&m->moved, &m->lock, &until);
             continue;
         }
         told = time;
@@ -184,10 +234,6 @@ static void *clock_thread(void *arg) {
 uint32_t __wrap_bd_get_titles(BLURAY *bd, uint8_t flags, uint32_t min_length) {
     uint32_t n = __real_bd_get_titles(bd, flags, min_length);
     return n ? n : 1;
-}
-
-static void allow_top_menu(menus *m, bool allowed) {
-    atomic_store(&m->top_menu, allowed && bd_get_disc_info(m->bd)->top_menu_supported);
 }
 
 // mpv calls it to start a disc with its menus, and never for a title.
@@ -219,6 +265,7 @@ static void forget(BLURAY *bd) {
         kobmpv_bd_menus(false);
     }
     pthread_mutex_destroy(&m->lock);
+    pthread_mutex_destroy(&m->reading);
     pthread_cond_destroy(&m->moved);
     bd_free_title_info(m->playlist);
     free(m);
@@ -310,6 +357,26 @@ bool kobmpv_top_menu_changed(stream_t *s) {
     return changed;
 }
 
+static bool stands(menus *m) {
+    pthread_mutex_lock(&m->lock);
+    bool yes = m->rate == 0;
+    pthread_mutex_unlock(&m->lock);
+    return yes;
+}
+
+bool kobmpv_disc_waits(stream_t *s) {
+    menus *m = in_stream(s);
+    return m && stands(m);
+}
+
+bool kobmpv_disc_asks_pause(stream_t *s, bool *pause) {
+    menus *m = in_stream(s);
+    int asks = m ? atomic_exchange(&m->asks, ASKS_NOTHING) : ASKS_NOTHING;
+    *pause = asks == ASKS_PAUSE;
+    // Every playlist starts with going on, and mpv may have been told to open the disc paused.
+    return *pause || (asks == ASKS_PLAY && stands(m));
+}
+
 int __wrap_stream_control(stream_t *s, int cmd, void *arg) {
     int result = __real_stream_control(s, cmd, arg);
     if (cmd != STREAM_CTRL_SET_PLAYBACK_TIME && cmd != STREAM_CTRL_SET_PLAYBACK_RATE && cmd != STREAM_CTRL_NAV_DRAIN_ACK &&
@@ -340,9 +407,9 @@ static int read_black(menus *m, unsigned char *buf, int len, BD_EVENT *event) {
 }
 
 int __wrap_bd_read_ext(BLURAY *bd, unsigned char *buf, int len, BD_EVENT *event) {
-    int n = __real_bd_read_ext(bd, buf, len, event);
     menus *m = find(bd, false);
-    if (!m) return n;
+    if (!m) return __real_bd_read_ext(bd, buf, len, event);
+    int n = read_or_heard(m, buf, len, event);
     m->left_still = false;
     if (n < 0) fails(m);
     if (n > 0) {
@@ -357,9 +424,6 @@ int __wrap_bd_read_ext(BLURAY *bd, unsigned char *buf, int len, BD_EVENT *event)
         if (n == 0 && !m->played && atomic_load(&m->drawn)) return read_black(m, buf, len, event);
         // Without room for data mpv is waiting for a jump to settle, and asks again at once.
         if (len == 0) nanosleep(&(struct timespec){.tv_nsec = 5000000}, NULL);
-        break;
-    case BD_EVENT_UO_MASK_CHANGED:
-        allow_top_menu(m, !(event->param & BLURAY_UO_MENU_CALL));
         break;
     case BD_EVENT_PLAYLIST:
         plays(m, event->param);

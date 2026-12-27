@@ -1,6 +1,6 @@
 // The property disc-top-menu, beside mpv's disc-menu-active: whether "discnav menu" would take the disc
 // to its top menu now. It joins mpv's table of properties as mpv sorts that, and its changes are told
-// where mpv tells those of disc-menu-active.
+// where mpv tells those of disc-menu-active. There too mpv pauses and goes on as the disc's menu asks.
 #include <string.h>
 
 #include "kobmpv_menus.h"
@@ -13,6 +13,9 @@
 // As in player/core.h, which needs the headers of everything mpv links.
 struct stream *disc_nav_get_stream(struct MPContext *mpctx);
 void __real_disc_nav_update(struct MPContext *mpctx);
+
+void set_pause_state(struct MPContext *mpctx, bool user_pause);
+void mp_set_timeout(struct MPContext *mpctx, double sleeptime);
 
 void __real_m_property_list_sort(struct m_property_list *list);
 
@@ -33,5 +36,10 @@ void __wrap_m_property_list_sort(struct m_property_list *list) {
 void __wrap_disc_nav_update(struct MPContext *mpctx) {
     __real_disc_nav_update(mpctx);
     struct stream *s = disc_nav_get_stream(mpctx);
-    if (s && kobmpv_top_menu_changed(s)) mp_notify_property(mpctx, PROPERTY);
+    if (!s) return;
+    if (kobmpv_top_menu_changed(s)) mp_notify_property(mpctx, PROPERTY);
+    bool pause;
+    if (kobmpv_disc_asks_pause(s, &pause)) set_pause_state(mpctx, pause);
+    // A paused player looks here once a second.
+    if (kobmpv_disc_waits(s)) mp_set_timeout(mpctx, 0.05);
 }

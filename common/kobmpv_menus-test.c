@@ -38,11 +38,21 @@ const BLURAY_DISC_INFO *bd_get_disc_info(BLURAY *bd) { (void)bd; return &disc_in
 int __real_bd_play(BLURAY *bd) { (void)bd; return 1; }
 void __real_bd_close(BLURAY *bd) { (void)bd; }
 uint64_t __real_bd_tell(BLURAY *bd) { (void)bd; return place; }
+static BD_EVENT queued[3];
+static _Atomic int waiting;
+int bd_get_event(BLURAY *bd, BD_EVENT *e) {
+    (void)bd;
+    if (!waiting) return 0;
+    *e = queued[(int)(sizeof(queued) / sizeof(*queued)) - waiting];
+    waiting--;
+    return 1;
+}
 int bd_read_skip_still(BLURAY *bd) { (void)bd; skipped++; return can_skip; }
 
 int __real_bd_read_ext(BLURAY *bd, unsigned char *buf, int len, BD_EVENT *event) {
     (void)bd; (void)buf;
     *event = next;
+    if (next.event == BD_EVENT_STILL) next = (BD_EVENT){0};
     int n = data < len ? data : len;
     place += n;
     return n;
@@ -269,6 +279,49 @@ static void time_runs_on_under_a_picture_shown_for_long(void) {
     __wrap_bd_close(disc);
 }
 
+static bool asks_to(bool pause) {
+    bool asked;
+    return kobmpv_disc_asks_pause(&stream, &asked) && asked == pause;
+}
+
+static bool asks_nothing(void) { return !kobmpv_disc_asks_pause(&stream, &(bool){0}); }
+
+static void a_disc_s_pause_is_the_player_s(void) {
+    start();
+    next = (BD_EVENT){BD_EVENT_STILL, 0};
+    read_disc(192);
+    assert(asks_nothing()); // each playlist starts with it, also one mpv was told to open paused
+    next = (BD_EVENT){BD_EVENT_STILL, 1};
+    assert(read_disc(192) == 0 && event.event == BD_EVENT_NONE);
+    assert(asks_to(true) && asks_nothing() && !kobmpv_disc_waits(&stream));
+    rate(0);
+    assert(kobmpv_disc_waits(&stream));
+    next = (BD_EVENT){BD_EVENT_STILL, 0};
+    read_disc(192);
+    assert(asks_to(false) && asks_nothing());
+    rate(1);
+    assert(!kobmpv_disc_waits(&stream));
+    __wrap_bd_close(disc);
+    assert(asks_nothing() && !kobmpv_disc_waits(&stream));
+}
+
+static void a_disc_is_heard_while_nothing_is_read(void) {
+    disc_info.top_menu_supported = 1;
+    start();
+    rate(0);
+    queued[0] = (BD_EVENT){BD_EVENT_UO_MASK_CHANGED, BLURAY_UO_MENU_CALL};
+    queued[1] = (BD_EVENT){BD_EVENT_STILL, 0};
+    queued[2] = (BD_EVENT){BD_EVENT_PLAYLIST, 1};
+    waiting = 3;
+    wait_ms(200);
+    assert(waiting == 0 && asks_to(false) && !kobmpv_top_menu(&stream));
+    data = 192;
+    for (int i = 0; i < 3; i++) assert(read_disc(192) == 0 && event.event == queued[i].event && event.param == queued[i].param);
+    assert(read_disc(192) == 192 && event.event == BD_EVENT_NONE);
+    __wrap_bd_close(disc);
+    disc_info.top_menu_supported = 0;
+}
+
 static void an_image_is_read_ahead_while_its_menus_run(void) {
     start();
     __wrap_bd_play(disc);
@@ -296,6 +349,8 @@ int main(void) {
     the_disc_hears_the_time_without_being_read();
     time_runs_on_under_a_picture_shown_for_long();
     a_jump_before_the_first_picture_is_no_end();
+    a_disc_s_pause_is_the_player_s();
+    a_disc_is_heard_while_nothing_is_read();
     an_image_is_read_ahead_while_its_menus_run();
     a_title_is_none_of_our_business();
     puts("menus: ok");
