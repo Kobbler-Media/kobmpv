@@ -143,8 +143,8 @@ CROSS
 
   "$CC" -c -o "$BUILD/last_pictures.o" $CFLAGS -Wall -I"$PREFIX/include" "$ROOT/android/decode/last_pictures.c"
 
-  # Everything static, only the JNI entry points exported: the process also holds libvlc's own
-  # FFmpeg, and libc++_shared.so would clash with the copy other AARs ship.
+  # Everything static but bodyjar, only the JNI entry points exported: the process also holds
+  # libvlc's own FFmpeg, and libc++_shared.so would clash with the copy other AARs ship.
   # shellcheck disable=SC2046
   "$CXX" -shared -o "$OUT/libkobmpv.so" -I"$PREFIX/include" -O2 -fPIC -I"$ROOT/common" -I"$ROOT/android/subtitles" \
     -x c "$ROOT/android/jni/mpv_jni.c" "$ROOT/common/kobmpv_bd.c" -x none \
@@ -165,7 +165,7 @@ OUT="$WORK/maven/${GROUP//.//}/$ARTIFACT/$VERSION"
 mkdir -p "$OUT"
 cp "$ROOT/android/lib/build/outputs/aar/lib-release.aar" "$OUT/$ARTIFACT-$VERSION.aar"
 for t in pom.xml:"$ARTIFACT-$VERSION.pom" ivy.xml:"ivy-$VERSION.xml"; do
-  sed -e "s/@GROUP@/$GROUP/" -e "s/@ARTIFACT@/$ARTIFACT/" -e "s/@VERSION@/$VERSION/" \
+  sed -e "s/@GROUP@/$GROUP/" -e "s/@ARTIFACT@/$ARTIFACT/" -e "s/@VERSION@/$VERSION/" -e "s/@BODYJAR_VERSION@/$BODYJAR_VERSION/" \
     "$ROOT/android/${t%%:*}.in" > "$OUT/${t#*:}"
 done
 (cd "$OUT" && for f in *.aar *.pom; do sha1sum "$f" | cut -d' ' -f1 > "$f.sha1"; done)

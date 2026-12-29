@@ -14,4 +14,12 @@
       <url>https://www.gnu.org/licenses/gpl-3.0.html</url>
     </license>
   </licenses>
+  <dependencies>
+    <dependency>
+      <groupId>dev.kobbler.bodyjar</groupId>
+      <artifactId>bodyjar-android</artifactId>
+      <version>@BODYJAR_VERSION@</version>
+      <scope>runtime</scope>
+    </dependency>
+  </dependencies>
 </project>

@@ -4,4 +4,7 @@
   <publications>
     <artifact name="@ARTIFACT@" type="aar" ext="aar"/>
   </publications>
+  <dependencies>
+    <dependency org="dev.kobbler.bodyjar" name="bodyjar-android" rev="@BODYJAR_VERSION@"/>
+  </dependencies>
 </ivy-module>

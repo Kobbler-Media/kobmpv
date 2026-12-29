@@ -53,7 +53,7 @@ system libraries at run time, as the Arch desktop it ships to has.
 
 | Choice | Why |
 |---|---|
-| bodyjar for libbluray | It has libbluray's API and also runs discs' menus, HDMV and BD-J, without a JVM. kobapp loads `bd://mpls/<playlist>/<image URL>` or `bd://menu/<image URL>`, and the image stays on the server, read with range requests (below). It is linked statically and none of it is exported, so neither the system's libbluray nor VLC's copy ever meets it. No dvdnav or cdda. |
+| bodyjar for libbluray | It has libbluray's API and also runs discs' menus, HDMV and BD-J, without a JVM. kobapp loads `bd://mpls/<playlist>/<image URL>` or `bd://menu/<image URL>`, and the image stays on the server, read with range requests (below). On Android it is the `libbodyjar.so` of bodyjar's own AAR, which ours depends on and libVLC shares; elsewhere it is linked statically and none of it is exported. Either way the system's libbluray never meets it. No dvdnav or cdda. |
 | Our own libass font provider, no fontconfig | libass has none for Android. `android/fonts/ass_system_fonts.c` reads `/system/fonts` and falls back glyph by glyph, so every script the system can draw shows. It stands in for libass's fontconfig provider, so libass stays unpatched: compare it with `ass_fontconfig.c` whenever `LIBASS_VERSION` moves. |
 | No muxers, encoders or devices in FFmpeg | Playback never writes a file. |
 | mbedtls 3.6 LTS | FFmpeg's TLS backend does not build against mbedtls 4. It verifies servers against the system's CAs, which kobapp hands it as one PEM (`MpvCertificates.kt`). |
@@ -72,8 +72,8 @@ linux/publish.sh                 # → the linux-v<VERSION> release
 ```
 
 Needs the NDK named in `versions.env` (`ANDROID_NDK_HOME` overrides where it is), meson,
-ninja, cmake, pkg-config, bsdtar, rustup for bodyjar and a JDK 21 for packaging (`KOBMPV_JAVA_HOME`).
-`BODYJAR_SRC=<checkout>` builds a bodyjar other than the commit in `versions.env`. Each
+ninja, cmake, pkg-config, bsdtar, rustup for bodyjar (not on Android) and a JDK 21 for packaging (`KOBMPV_JAVA_HOME`).
+`BODYJAR_SRC=<checkout>` takes a bodyjar other than the release in `versions.env`; for Android, run its `android/build.sh` first. Each
 dependency is built once per ABI under `work/build/<abi>` (a `.done` stamp); delete it to
 rebuild one. To try a build in kobapp before releasing it: `-Pkobmpv.maven=<kobmpv>/work/maven`.
 
